@@ -29,6 +29,7 @@ from .api import (
     serialize_recipe_ingredients,
 )
 from .const import (
+    ACTIVE_BREW_SESSION_STATUSES,
     BREW_SESSION_STATUS_NAME_BY_CODE,
     CONF_DEFAULT_DENSITY_UNIT,
     DEFAULT_DENSITY_UNIT,
@@ -319,6 +320,26 @@ def _last_history_value(
     return None
 
 
+def _resolved_linked_session_id(
+    device: GrainfatherFermentationDevice,
+    snapshot: GrainfatherSnapshot,
+) -> int | None:
+    if device.linked_brew_session_id is not None:
+        return device.linked_brew_session_id
+
+    if device.device_id is None:
+        return None
+
+    for session in snapshot.brew_sessions:
+        if (
+            session.status in ACTIVE_BREW_SESSION_STATUSES
+            and device.device_id in session.fermentation_device_ids
+        ):
+            return session.batch_id
+
+    return None
+
+
 def _gravity_fallback(
     device: GrainfatherFermentationDevice,
     snapshot: GrainfatherSnapshot,
@@ -335,30 +356,31 @@ def _gravity_fallback(
     if history_gravity is not None:
         return history_gravity
 
-    if device.linked_brew_session_id is not None:
+    linked_session_id = _resolved_linked_session_id(device, snapshot)
+    if linked_session_id is not None:
         linked_session = next(
             (
                 s
                 for s in snapshot.brew_sessions
-                if str(s.batch_id) == str(device.linked_brew_session_id)
+                if str(s.batch_id) == str(linked_session_id)
             ),
             None,
         )
-        if linked_session is not None and linked_session.final_gravity is not None:
-            return linked_session.final_gravity
-
         other_device_gravity = next(
             (
                 d.last_specific_gravity
                 for d in snapshot.fermentation_devices
                 if d.device_id != device.device_id
-                and str(d.linked_brew_session_id) == str(device.linked_brew_session_id)
+                and str(_resolved_linked_session_id(d, snapshot)) == str(linked_session_id)
                 and d.last_specific_gravity is not None
             ),
             None,
         )
         if other_device_gravity is not None:
             return other_device_gravity
+
+        if linked_session is not None and linked_session.final_gravity is not None:
+            return linked_session.final_gravity
 
     return None
 
@@ -369,13 +391,15 @@ def _get_collaborating_devices(
 ) -> list[dict[str, Any]]:
     """Find other fermentation devices for the same session that provide data."""
     collaborators = []
-    if device.linked_brew_session_id is None:
+    linked_session_id = _resolved_linked_session_id(device, snapshot)
+    if linked_session_id is None:
         return collaborators
 
     for other in snapshot.fermentation_devices:
-        if other.device_id == device.device_id or str(
-            other.linked_brew_session_id
-        ) != str(device.linked_brew_session_id):
+        if other.device_id == device.device_id:
+            continue
+        other_linked_session_id = _resolved_linked_session_id(other, snapshot)
+        if str(other_linked_session_id) != str(linked_session_id):
             continue
 
         has_data = (
@@ -422,7 +446,7 @@ def _session_batch_number_attributes(
             "fermentation_device_type_id": device.fermentation_device_type_id,
         }
         for device in snapshot.fermentation_devices
-        if str(device.linked_brew_session_id) == str(session.batch_id)
+        if str(_resolved_linked_session_id(device, snapshot)) == str(session.batch_id)
     ]
 
     return {
@@ -481,12 +505,13 @@ def _ferm_device_info(
         "model": "Fermentation Device",
         "entry_type": DeviceEntryType.SERVICE,
     }
+    linked_session_id = _resolved_linked_session_id(device, snapshot)
     linked_session = next(
         (
             session
             for session in snapshot.brew_sessions
-            if device.linked_brew_session_id is not None
-            and str(session.batch_id) == str(device.linked_brew_session_id)
+            if linked_session_id is not None
+            and str(session.batch_id) == str(linked_session_id)
         ),
         None,
     )
@@ -854,7 +879,7 @@ class GrainfatherFermDeviceTemperatureSensor(
             "device_id": device.device_id,
             "last_heard": device.last_heard,
             "last_specific_gravity": device.last_specific_gravity,
-            "linked_brew_session_id": device.linked_brew_session_id,
+            "linked_brew_session_id": _resolved_linked_session_id(device, self.coordinator.data),
             "linked_brew_session_name": device.linked_brew_session_name,
             "is_controller_linked": device.is_controller_linked,
             "collaborating_devices": collaborators,
@@ -925,7 +950,7 @@ class GrainfatherFermDeviceGravitySensor(
         return {
             "device_id": device.device_id,
             "last_heard": device.last_heard,
-            "linked_brew_session_id": device.linked_brew_session_id,
+            "linked_brew_session_id": _resolved_linked_session_id(device, self.coordinator.data),
             "linked_brew_session_name": device.linked_brew_session_name,
             "collaborating_devices": collaborators,
             "default_density_unit": self.coordinator.entry.options.get(
@@ -1018,6 +1043,6 @@ class GrainfatherFermDeviceTargetTemperatureSensor(
             "grainfather_entity_type": "fermentation_device",
             "device_id": device.device_id,
             "last_heard": device.last_heard,
-            "linked_brew_session_id": device.linked_brew_session_id,
+            "linked_brew_session_id": _resolved_linked_session_id(device, self.coordinator.data),
             "linked_brew_session_name": device.linked_brew_session_name,
         }

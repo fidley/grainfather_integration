@@ -861,13 +861,35 @@ class GrainfatherFermentationDeviceCard extends LitElement {
 
   _resolveLinkedBatchEntity() {
     const temperatureId = this._resolveTemperatureEntityId();
-    const linkedSessionId = this.hass?.states[temperatureId]?.attributes?.linked_brew_session_id;
-    if (linkedSessionId == null) return null;
-    return Object.entries(this.hass.states).find(([, state]) => {
+    const tempAttrs = this.hass?.states[temperatureId]?.attributes || {};
+    const linkedSessionId = tempAttrs.linked_brew_session_id;
+
+    const batchEntries = Object.entries(this.hass?.states || {}).filter(([, state]) => {
       const attrs = state?.attributes || {};
-      return attrs.grainfather_entity_type === 'brew_session'
-        && String(attrs.brew_session_id) === String(linkedSessionId);
-    })?.[0] || null;
+      return attrs.grainfather_entity_type === 'brew_session';
+    });
+
+    if (linkedSessionId != null) {
+      const matched = batchEntries.find(([, state]) =>
+        String(state.attributes.brew_session_id) === String(linkedSessionId)
+      );
+      if (matched) return matched[0];
+    }
+
+    const deviceId = tempAttrs.device_id;
+    if (deviceId != null) {
+      const matched = batchEntries.find(([, state]) => {
+        const attrs = state.attributes || {};
+        return (attrs.fermentation_device_ids || []).some((id) =>
+          String(id) === String(deviceId)
+        ) || (attrs.fermentation_devices || []).some((device) =>
+          String(device.device_id) === String(deviceId)
+        );
+      });
+      if (matched) return matched[0];
+    }
+
+    return null;
   }
 
   // Resolve the best available gravity reading for this device.
@@ -891,14 +913,36 @@ class GrainfatherFermentationDeviceCard extends LitElement {
     // 3. Sibling gravity entity fallback
     const deviceId = tempAttrs.device_id;
     if (deviceId != null && this.hass) {
-      const gravEntity = Object.values(this.hass.states).find((s) => {
-        return (
-          s.entity_id.endsWith('_gravity') &&
-          s.attributes?.device_id === deviceId
-        );
-      });
-      if (gravEntity && gravEntity.state !== 'unavailable' && gravEntity.state !== 'unknown') {
+      const collaboratorIds = (tempAttrs.collaborating_devices || [])
+        .map((device) => device.device_id)
+        .filter((id) => id != null);
+
+      const gravEntities = Object.values(this.hass.states).filter((s) =>
+        s.entity_id.endsWith('_gravity') &&
+        (String(s.attributes?.device_id) === String(deviceId) ||
+          collaboratorIds.some((id) => String(id) === String(s.attributes?.device_id)))
+      );
+
+      const gravEntity = gravEntities.find((s) =>
+        s.state !== 'unavailable' && s.state !== 'unknown'
+      );
+      if (gravEntity) {
         return gravEntity.state;
+      }
+
+      const linkedBatchEntityId = this._resolveLinkedBatchEntity();
+      const linkedBatchAttrs = this.hass.states[linkedBatchEntityId]?.attributes;
+      const batchDeviceIds = (linkedBatchAttrs?.fermentation_devices || [])
+        .map((device) => device.device_id)
+        .filter((id) => id != null);
+
+      const batchGravityEntity = Object.values(this.hass.states).find((s) =>
+        s.entity_id.endsWith('_gravity') &&
+        batchDeviceIds.some((id) => String(id) === String(s.attributes?.device_id)) &&
+        s.state !== 'unavailable' && s.state !== 'unknown'
+      );
+      if (batchGravityEntity) {
+        return batchGravityEntity.state;
       }
     }
 

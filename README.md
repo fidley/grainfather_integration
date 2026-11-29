@@ -463,3 +463,56 @@ ingredient list.
 
 1. Add tests that use captured API responses as fixtures.
 2. Add entities as more Grainfather API fields and workflows are confirmed.
+
+## Changelog
+
+### 0.1.10
+
+**Translations**
+
+- Added a Polish translation (`pl.json`) for configuration, options, and
+  entity names.
+- Moved all Lovelace card labels, editor fields, helper texts, and messages
+  into the integration translations (`en`, `de`, `pl`). Cards load them in the
+  Home Assistant user language and fall back to English.
+- Replaced the separate per-card string lists in the compact, On Tap, and
+  fermentation device cards. Polish card texts now use correct diacritics.
+- Status badges, status group headers, and status filters show translated
+  status names.
+- The Brew Collection card shows a translated default title when no title is
+  set, and its session count reads `Sessions: N`.
+- Fixed the "Comming Soon" typo in the On Tap card ("Coming Soon").
+
+**Brew Session Detailed card**
+
+- Hop rows show IBU and alpha acid (`% AA`) next to the hop weight.
+- Fermentable rows show color in SRM, converted from the recipe Lovibond
+  value.
+
+**Fermentation devices**
+
+- A fermentation controller such as the GF30 is now linked to the active brew
+  session through the session `fermentation_devices` list, even when the API
+  reports no `brew_session_id` for the controller.
+- When the controller has no gravity reading, it uses the gravity of another
+  device on the same session, such as a RAPT Pill.
+- The fermentation device card shows the session, stages, and gravity for the
+  controller, matching the hydrometer card.
+
+### Merge of the realholgi fork
+
+Pull request [#3](https://github.com/fidley/grainfather_hacs/pull/3) merged
+the fork by [realholgi](https://github.com/realholgi) (Holger Eiboeck) into
+this repository. It brought the 0.1.5–0.1.9 work, including:
+
+- Recipe metric, brew-session, and Plato gravity sensors, plus recipe
+  ingredients as attributes.
+- Fermentation controller target-temperature sensor.
+- Adaptive polling with a short boost after changes.
+- Historic fermentation statistics and batch history charts during
+  fermentation.
+- German translation.
+- Unit and rounding fixes on the brew session cards, and cache busting for
+  card assets.
+- Hardened CI workflows, wider test coverage, API documentation, and refreshed
+  README screenshots.

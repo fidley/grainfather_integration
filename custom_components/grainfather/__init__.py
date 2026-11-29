@@ -224,7 +224,11 @@ async def _async_register_card_resources(hass: HomeAssistant) -> None:
             path=str(_CARD_DIRECTORY / filename),
             cache_headers=False,
         )
-        for filename in (*_CARD_FILES, "grainfather-fermentation-graphs.js")
+        for filename in (
+            *_CARD_FILES,
+            "grainfather-fermentation-graphs.js",
+            "grainfather-i18n.js",
+        )
     ]
     module_urls = await hass.async_add_executor_job(
         _card_module_urls, paths[: len(_CARD_FILES)]

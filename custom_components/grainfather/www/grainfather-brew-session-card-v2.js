@@ -1,5 +1,6 @@
 import { LitElement, css, html, nothing } from 'https://unpkg.com/lit@3.3.3/index.js?module';
 import { renderFermentationGraphs, sgToBrix, sgToPlato } from './grainfather-fermentation-graphs.js';
+import { densityUnitOptions, ensureTranslations, statusLabel, t, tEditor } from './grainfather-i18n.js';
 
 class GrainfatherBrewSessionCard extends LitElement {
   static properties = {
@@ -241,6 +242,27 @@ class GrainfatherBrewSessionCard extends LitElement {
   }
 
   static getConfigForm() {
+    ensureTranslations(_resolveHass());
+    const labels = {
+      entity: 'card_brew_session.entity',
+      show_image: 'card_brew_session.show_image',
+      density_unit: 'card_common.density_unit',
+      show_status_dates: 'card_brew_session.show_status_dates',
+      show_fermentation_steps: 'card_common.show_fermentation_steps',
+      show_batch_variant_name: 'card_brew_session.show_batch_variant_name',
+      show_recipe_metrics: 'card_brew_session.show_recipe_metrics',
+      show_recipe_ingredients: 'card_brew_session.show_recipe_ingredients',
+    };
+    const helpers = {
+      entity: 'card_brew_session.entity_helper',
+      show_image: 'card_brew_session.show_image_helper_banner',
+      density_unit: 'card_common.density_unit_helper',
+      show_status_dates: 'card_brew_session.show_status_dates_helper',
+      show_fermentation_steps: 'card_brew_session.show_fermentation_steps_helper',
+      show_batch_variant_name: 'card_brew_session.show_batch_variant_name_helper',
+      show_recipe_metrics: 'card_brew_session.show_recipe_metrics_helper_detailed',
+      show_recipe_ingredients: 'card_brew_session.show_recipe_ingredients_helper',
+    };
     return {
       schema: [
         {
@@ -263,12 +285,7 @@ class GrainfatherBrewSessionCard extends LitElement {
           selector: {
             select: {
               mode: 'dropdown',
-              options: [
-                { value: 'default', label: 'Integration default' },
-                { value: 'sg', label: 'SG' },
-                { value: 'plato', label: 'Plato' },
-                { value: 'brix', label: 'Brix' },
-              ],
+              options: densityUnitOptions(),
             },
           },
         },
@@ -310,63 +327,11 @@ class GrainfatherBrewSessionCard extends LitElement {
       ],
       assertConfig: (config) => {
         if (config.entity !== undefined && typeof config.entity !== 'string') {
-          throw new Error('Entity must be a string.');
+          throw new Error(tEditor('card_brew_session.entity_must_be_string') ?? 'entity_must_be_string');
         }
       },
-      computeLabel: (schema) => {
-        if (schema.name === 'entity') {
-          return 'Brew session entity';
-        }
-        if (schema.name === 'show_image') {
-          return 'Show image';
-        }
-        if (schema.name === 'density_unit') {
-          return 'Density unit';
-        }
-        if (schema.name === 'show_status_dates') {
-          return 'Show status dates';
-        }
-        if (schema.name === 'show_fermentation_steps') {
-          return 'Show fermentation steps';
-        }
-        if (schema.name === 'show_batch_variant_name') {
-          return 'Show batch variant name';
-        }
-        if (schema.name === 'show_recipe_metrics') {
-          return 'Show recipe metrics';
-        }
-        if (schema.name === 'show_recipe_ingredients') {
-          return 'Show recipe ingredients';
-        }
-        return undefined;
-      },
-      computeHelper: (schema) => {
-        if (schema.name === 'entity') {
-          return 'Select the Grainfather sensor ending with _batch_number.';
-        }
-        if (schema.name === 'show_image') {
-          return 'Display the recipe image banner.';
-        }
-        if (schema.name === 'density_unit') {
-          return 'Display gravity values as Integration default, SG, Plato, or Brix.';
-        }
-        if (schema.name === 'show_status_dates') {
-          return 'Display condition and fermentation start dates.';
-        }
-        if (schema.name === 'show_fermentation_steps') {
-          return 'Display the fermentation steps section.';
-        }
-        if (schema.name === 'show_batch_variant_name') {
-          return 'Display the Batch Variant stat tile.';
-        }
-        if (schema.name === 'show_recipe_metrics') {
-          return 'Display recipe metrics (IBU, color, calories, batch size, boil time) and extra brew-session fields.';
-        }
-        if (schema.name === 'show_recipe_ingredients') {
-          return 'Display recipe ingredients (fermentables, hops, yeasts, mash steps).';
-        }
-        return undefined;
-      },
+      computeLabel: (schema) => (labels[schema.name] ? tEditor(labels[schema.name]) : undefined),
+      computeHelper: (schema) => (helpers[schema.name] ? tEditor(helpers[schema.name]) : undefined),
     };
   }
 
@@ -455,12 +420,16 @@ class GrainfatherBrewSessionCard extends LitElement {
     if (!this.hass) {
       return nothing;
     }
+    if (!ensureTranslations(this.hass, () => this.requestUpdate())) {
+      return nothing;
+    }
+    const tr = (key, placeholders) => t(this.hass, key, placeholders);
 
     const entityId = this._config?.entity;
     if (!entityId) {
       return html`
         <ha-card>
-          <div class="error">Choose a Grainfather batch_number sensor in the card editor.</div>
+          <div class="error">${tr('card_brew_session.pick_entity')}</div>
         </ha-card>
       `;
     }
@@ -469,7 +438,7 @@ class GrainfatherBrewSessionCard extends LitElement {
     if (!entity) {
       return html`
         <ha-card>
-          <div class="error">Entity <code>${entityId}</code> not found.</div>
+          <div class="error">${tr('card_common.entity_not_found', { entity: entityId })}</div>
         </ha-card>
       `;
     }
@@ -505,26 +474,27 @@ class GrainfatherBrewSessionCard extends LitElement {
 
     const preBoilGravity = _formatGravityFromSg(this._stateValue('pre_boil_gravity'), densityUnit, true);
     const recipeMetrics = [
-      ['Target ABV', this._metricValue('target_abv', '%vol', 1)],
-      ['IBU', this._metricValue('ibu', 'IBU', 0)],
-      ['Color', this._metricValue('color_srm', 'SRM')],
-      ['Calories', this._metricValue('calories', 'kcal')],
-      ['Batch size', this._metricValue('batch_size', 'L')],
-      ['Boil time', this._metricValue('boil_time', 'min')],
-      ['Pre-boil', preBoilGravity !== '—' ? preBoilGravity : null],
-      ['Cond. temp', this._metricValue('conditioning_temperature', '°C')],
-      ['Cond. days', this._metricValue('conditioning_duration', 'd')],
-      ['Ferment vol', this._metricValue('ferment_volume', 'L')],
-      ['Priming sugar', this._metricValue('priming_sugar', 'g')],
+      [tr('card_brew_session.target_abv'), this._metricValue('target_abv', '%vol', 1)],
+      [tr('card_brew_session.ibu'), this._metricValue('ibu', 'IBU', 0)],
+      [tr('card_brew_session.color'), this._metricValue('color_srm', 'SRM')],
+      [tr('card_brew_session.calories'), this._metricValue('calories', 'kcal')],
+      [tr('card_brew_session.batch_size'), this._metricValue('batch_size', 'L')],
+      [tr('card_brew_session.boil_time'), this._metricValue('boil_time', 'min')],
+      [tr('card_brew_session.pre_boil'), preBoilGravity !== '—' ? preBoilGravity : null],
+      [tr('card_brew_session.cond_temp'), this._metricValue('conditioning_temperature', '°C')],
+      [tr('card_brew_session.cond_days'), this._metricValue('conditioning_duration', 'd')],
+      [tr('card_brew_session.ferment_vol'), this._metricValue('ferment_volume', 'L')],
+      [tr('card_brew_session.priming_sugar'), this._metricValue('priming_sugar', 'g')],
     ].filter(([, value]) => value != null);
 
     const recipeAttrs = showRecipeIngredients ? this._recipeEntity()?.attributes || {} : {};
     const ingredientGroups = [
-      ['Fermentables', recipeAttrs.fermentables, true],
-      ['Hops', recipeAttrs.hops],
-      ['Yeasts', recipeAttrs.yeasts],
-      ['Mash steps', recipeAttrs.mash_steps],
+      [tr('card_brew_session.fermentables'), recipeAttrs.fermentables, true],
+      [tr('card_brew_session.hops'), recipeAttrs.hops],
+      [tr('card_brew_session.yeasts'), recipeAttrs.yeasts],
+      [tr('card_brew_session.mash_steps'), recipeAttrs.mash_steps],
     ].filter(([, list]) => Array.isArray(list) && list.length > 0);
+    const rampLabel = tr('card_common.ramp');
 
     return html`
       <ha-card>
@@ -532,9 +502,9 @@ class GrainfatherBrewSessionCard extends LitElement {
           ? html`
               <div class="banner">
                 ${imageUrl
-                  ? html`<img src=${imageUrl} alt="Recipe image" />`
+                  ? html`<img src=${imageUrl} alt=${tr('card_common.recipe_image')} />`
                   : html`<div class="banner-placeholder">🍺</div>`}
-                <div class="status-badge" style=${`background: ${statusColor};`}>${status}</div>
+                <div class="status-badge" style=${`background: ${statusColor};`}>${statusLabel(this.hass, status)}</div>
               </div>
             `
           : nothing}
@@ -549,21 +519,21 @@ class GrainfatherBrewSessionCard extends LitElement {
 
           <div class="stats">
             <div class="stat">
-              <div class="stat-label">ABV</div>
+              <div class="stat-label">${tr('card_brew_session.abv')}</div>
               <div class="stat-value">${abv}</div>
             </div>
             <div class="stat">
-              <div class="stat-label">OG</div>
+              <div class="stat-label">${tr('card_brew_session.og')}</div>
               <div class="stat-value">${og}</div>
             </div>
             <div class="stat">
-              <div class="stat-label">FG</div>
+              <div class="stat-label">${tr('card_brew_session.fg')}</div>
               <div class="stat-value">${fg}</div>
             </div>
             ${style !== '—'
               ? html`
                   <div class="stat">
-                    <div class="stat-label">Style</div>
+                    <div class="stat-label">${tr('card_brew_session.style')}</div>
                     <div class="stat-value small">${style}</div>
                   </div>
                 `
@@ -571,7 +541,7 @@ class GrainfatherBrewSessionCard extends LitElement {
             ${showBatchVariantName
               ? html`
                   <div class="stat">
-                    <div class="stat-label">Variant</div>
+                    <div class="stat-label">${tr('card_brew_session.variant')}</div>
                     <div class="stat-value small">${batchVariantName}</div>
                   </div>
                 `
@@ -584,7 +554,7 @@ class GrainfatherBrewSessionCard extends LitElement {
                   ${conditionDate
                     ? html`
                         <div class="meta-row">
-                          <span class="meta-label">Condition date</span>
+                          <span class="meta-label">${tr('card_brew_session.condition_date')}</span>
                           <span class="meta-value">${conditionDate}</span>
                         </div>
                       `
@@ -592,7 +562,7 @@ class GrainfatherBrewSessionCard extends LitElement {
                   ${fermStart
                     ? html`
                         <div class="meta-row">
-                          <span class="meta-label">Fermentation start</span>
+                          <span class="meta-label">${tr('card_brew_session.fermentation_start')}</span>
                           <span class="meta-value">${fermStart}</span>
                         </div>
                       `
@@ -604,13 +574,13 @@ class GrainfatherBrewSessionCard extends LitElement {
           ${showFermentationSteps && steps.length > 0
             ? html`
                 <hr class="divider" />
-                <div class="section-title">Fermentation steps</div>
+                <div class="section-title">${tr('card_common.fermentation_steps')}</div>
                 <div>
                   ${steps.map((step, index) => html`
                     <div class=${`step-row ${isFermenting && index === currentStepIndex ? 'current' : ''}`}>
-                      <span class="step-name">${step.name || `Step ${index + 1}`}</span>
+                      <span class="step-name">${step.name || tr('card_common.step_fallback', { number: index + 1 })}</span>
                       <span class="step-meta">
-                        ${_stepMeta(step)}
+                        ${_stepMeta(step, rampLabel)}
                       </span>
                     </div>
                   `)}
@@ -623,7 +593,7 @@ class GrainfatherBrewSessionCard extends LitElement {
           ${showRecipeMetrics && recipeMetrics.length > 0
             ? html`
                 <hr class="divider" />
-                <div class="section-title">Recipe metrics</div>
+                <div class="section-title">${tr('card_brew_session.recipe_metrics')}</div>
                 <div class="stats">
                   ${recipeMetrics.map(([label, value]) => html`
                     <div class="stat">
@@ -638,7 +608,7 @@ class GrainfatherBrewSessionCard extends LitElement {
           ${showRecipeIngredients && ingredientGroups.length > 0
             ? html`
                 <hr class="divider" />
-                <div class="section-title">Recipe ingredients</div>
+                <div class="section-title">${tr('card_brew_session.recipe_ingredients')}</div>
                 ${ingredientGroups.map(([label, list, useSmallUnits]) => html`
                   <div class="ingredient-group">
                     <div class="section-title">${label}</div>
@@ -745,10 +715,23 @@ function _ingredientDetail(item, useSmallUnits) {
   if (item.time != null && item.time !== '') {
     parts.push(`${item.time} min`);
   }
+  if (item.ibu != null && item.ibu !== '') {
+    parts.push(`${Number(item.ibu).toFixed(1)} IBU`);
+  }
+  if (item.aa != null && item.aa !== '') {
+    parts.push(`${Number(item.aa).toFixed(1)}% AA`);
+  }
+  if (item.lovibond != null && item.lovibond !== '') {
+    const lovibond = Number(item.lovibond);
+    if (Number.isFinite(lovibond)) {
+      const srm = 1.3546 * Math.pow(lovibond, 0.68) - 0.254;
+      parts.push(`${Math.max(0, srm).toFixed(1)} SRM`);
+    }
+  }
   return parts.join(' · ');
 }
 
-function _stepMeta(step) {
+function _stepMeta(step, rampLabel) {
   const parts = [];
   if (step.temperature != null) {
     parts.push(`${step.temperature} °C`);
@@ -757,7 +740,7 @@ function _stepMeta(step) {
     parts.push(_formatDurationMinutes(step.duration_minutes));
   }
   if (step.is_ramp_step) {
-    parts.push('ramp');
+    parts.push(rampLabel);
   }
   return parts.join(' · ');
 }

@@ -10,6 +10,8 @@ from custom_components.grainfather.api import (
 from custom_components.grainfather.sensor import (
     SESSION_SENSORS,
     _build_sensor_entities,
+    _gravity_fallback,
+    _resolved_linked_session_id,
 )
 
 
@@ -219,4 +221,27 @@ def test_active_charge_references_only_its_linked_fermenting_session() -> None:
     assert (
         active_charges["test-entry_fermdevice_3_active_charge"].native_value is None
     )
+
+
+def test_controller_device_infers_session_and_sibling_gravity() -> None:
+    batch_id = 1001
+    session_payload = {
+        "id": batch_id,
+        "batch_number": 1,
+        "name": "Green Rapt Pill",
+        "session_name": "Green Rapt Pill",
+        "status": 20,
+        "fermentation_devices": [30, 2],
+        "final_gravity": 1.008,
+    }
+    session = parse_batch_payload(session_payload)
+    assert session is not None
+
+    controller = _device(30, None, name="GF30", temperature=5.7)
+    pill = _device(2, None, name="RAPT Pill", gravity=1.010)
+    snapshot = _snapshot((controller, pill), (session,))
+
+    assert _resolved_linked_session_id(controller, snapshot) == batch_id
+    assert _resolved_linked_session_id(pill, snapshot) == batch_id
+    assert _gravity_fallback(controller, snapshot) == 1.010
 

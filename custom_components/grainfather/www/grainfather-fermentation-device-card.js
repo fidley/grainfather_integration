@@ -1,5 +1,6 @@
 import { LitElement, css, html, nothing } from 'https://unpkg.com/lit@3.3.3/index.js?module';
 import { renderFermentationGraphs, sgToBrix, sgToPlato } from './grainfather-fermentation-graphs.js';
+import { densityUnitOptions, ensureTranslations, t, tEditor } from './grainfather-i18n.js';
 
 // ---------------------------------------------------------------------------
 // Grainfather Fermentation Device Card
@@ -15,60 +16,10 @@ import { renderFermentationGraphs, sgToBrix, sgToPlato } from './grainfather-fer
 //   density_unit – 'sg' | 'plato' | 'brix'  (default: 'sg')
 // ---------------------------------------------------------------------------
 
-const CARD_I18N = {
-  en: {
-    current_temp: 'CURRENT TEMP',
-    target_temp: 'TARGET TEMP',
-    gravity: 'GRAVITY',
-    stage: 'STAGE',
-    time_left: 'TIME LEFT',
-    abv: '% Alc',
-    total_time_left: 'Total time left',
-    fermentation_steps: 'Fermentation steps',
-    next_step: 'Next Step',
-    no_session: 'No active session',
-    no_active_brew_session: 'No active brew session',
-    not_found: 'not found.',
-    editor_pick_entity: 'Choose a Grainfather fermentation device.',
-    unknown: '—',
-  },
-  de: {
-    current_temp: 'AKTUELLE TEMP.',
-    target_temp: 'ZIELTEMPERATUR',
-    gravity: 'DICHTE',
-    stage: 'STUFE',
-    time_left: 'VERBLEIBEND',
-    abv: '% Alk.',
-    total_time_left: 'Gesamt verbleibend',
-    fermentation_steps: 'Gärschritte',
-    next_step: 'Nächster Schritt',
-    no_session: 'Keine aktive Charge',
-    no_active_brew_session: 'Keine aktive Brausession',
-    not_found: 'nicht gefunden.',
-    editor_pick_entity: 'Wähle ein Grainfather-Gärgerät.',
-    unknown: '—',
-  },
-  pl: {
-    current_temp: 'TEMP AKTUALNA',
-    target_temp: 'TEMP DOCELOWA',
-    gravity: 'GĘŚTOŚĆ',
-    stage: 'ETAP',
-    time_left: 'POZOSTAŁO',
-    abv: '% Alk',
-    total_time_left: 'Do końca',
-    fermentation_steps: 'Kroki fermentacji',
-    next_step: 'Następny krok',
-    no_session: 'Brak aktywnej sesji',
-    no_active_brew_session: 'Brak aktywnej sesji warzenia',
-    not_found: 'nie znaleziono.',
-    editor_pick_entity: 'Wybierz urządzenie fermentacyjne Grainfather.',
-    unknown: '—',
-  },
-};
+const SHARED_KEYS = { fermentation_steps: 'card_common.fermentation_steps' };
 
-function _t(lang, key) {
-  const map = CARD_I18N[lang] || CARD_I18N.en;
-  return map[key] ?? CARD_I18N.en[key] ?? key;
+function _t(hass, key) {
+  return t(hass, SHARED_KEYS[key] ?? `card_fermentation_device.${key}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -237,7 +188,7 @@ function _computeCurrentStep(steps, fermentationStartDate) {
       return {
         index: i,
         total: steps.length,
-        name: step.name || `Step ${i + 1}`,
+        name: step.name || t(null, 'card_common.step_fallback', { number: i + 1 }),
         temperature: step.temperature,
         duration_minutes: duration,
         minutes_elapsed: minutesElapsed,
@@ -267,7 +218,7 @@ function _fmtStepMeta(step) {
     parts.push(_fmtTimeLeft(duration));
   }
   if (step?.is_ramp_step) {
-    parts.push('ramp');
+    parts.push(t(null, 'card_common.ramp'));
   }
   return parts.join(' · ');
 }
@@ -688,6 +639,7 @@ class GrainfatherFermentationDeviceCard extends LitElement {
   }
 
   static getConfigForm() {
+    ensureTranslations(document.querySelector('home-assistant')?.hass);
     return {
       schema: [
         {
@@ -729,12 +681,7 @@ class GrainfatherFermentationDeviceCard extends LitElement {
           selector: {
             select: {
               mode: 'dropdown',
-              options: [
-                { value: 'default', label: 'Integration default' },
-                { value: 'sg',    label: 'SG' },
-                { value: 'plato', label: 'Plato (°P)' },
-                { value: 'brix',  label: 'Brix (°Bx)' },
-              ],
+              options: densityUnitOptions('Plato (°P)', 'Brix (°Bx)'),
             },
           },
         },
@@ -759,28 +706,17 @@ class GrainfatherFermentationDeviceCard extends LitElement {
         },
       ],
       computeLabel: (s) => {
-        if (s.name === 'device')       return 'Fermentation device';
-        if (s.name === 'temperature_entity') return 'Optional: temperature sensor override';
-        if (s.name === 'gravity_entity') return 'Optional: gravity sensor override';
-        if (s.name === 'density_unit') return 'Density unit';
-        if (s.name === 'show_controls') return 'Show control panel';
-        if (s.name === 'show_fermentation_steps') return 'Show fermentation steps';
-        if (s.name === 'show_graphs') return 'Show temperature and Plato graphs';
-        return undefined;
+        if (s.name === 'density_unit') return tEditor('card_common.density_unit');
+        if (s.name === 'show_fermentation_steps') return tEditor('card_common.show_fermentation_steps');
+        return tEditor(`card_fermentation_device.${s.name}`);
       },
       computeHelper: (s) => {
-        if (s.name === 'device') return 'Required. Card resolves session/stage from this Grainfather device.';
-        if (s.name === 'temperature_entity') return 'If set, current temperature is read from this entity.';
-        if (s.name === 'gravity_entity') return 'If set, gravity is read from this entity (generic sensor; no dedicated gravity device class in HA).';
-        if (s.name === 'density_unit') return 'Display gravity values as Integration default, SG, Plato, or Brix.';
-        if (s.name === 'show_controls') return 'Show or hide the temperature, duration, and next-step controls.';
-        if (s.name === 'show_fermentation_steps') return 'Show or hide the fermentation steps section.';
-        if (s.name === 'show_graphs') return 'Show hourly current-batch history graphs.';
-        return undefined;
+        if (s.name === 'density_unit') return tEditor('card_common.density_unit_helper');
+        return tEditor(`card_fermentation_device.${s.name}_helper`);
       },
       assertConfig: (config) => {
         if (config?.device !== undefined && typeof config.device !== 'string') {
-          throw new Error('Device must be a string.');
+          throw new Error(tEditor('card_fermentation_device.device_must_be_string') ?? 'device_must_be_string');
         }
       },
     };
@@ -811,9 +747,7 @@ class GrainfatherFermentationDeviceCard extends LitElement {
   }
 
   _lang() {
-    const raw = String(this.hass?.language || 'en').toLowerCase();
-    const s = raw.split('-')[0];
-    return CARD_I18N[s] ? s : 'en';
+    return this.hass;
   }
 
   _resolveTemperatureEntityId() {
@@ -861,13 +795,35 @@ class GrainfatherFermentationDeviceCard extends LitElement {
 
   _resolveLinkedBatchEntity() {
     const temperatureId = this._resolveTemperatureEntityId();
-    const linkedSessionId = this.hass?.states[temperatureId]?.attributes?.linked_brew_session_id;
-    if (linkedSessionId == null) return null;
-    return Object.entries(this.hass.states).find(([, state]) => {
+    const tempAttrs = this.hass?.states[temperatureId]?.attributes || {};
+    const linkedSessionId = tempAttrs.linked_brew_session_id;
+
+    const batchEntries = Object.entries(this.hass?.states || {}).filter(([, state]) => {
       const attrs = state?.attributes || {};
-      return attrs.grainfather_entity_type === 'brew_session'
-        && String(attrs.brew_session_id) === String(linkedSessionId);
-    })?.[0] || null;
+      return attrs.grainfather_entity_type === 'brew_session';
+    });
+
+    if (linkedSessionId != null) {
+      const matched = batchEntries.find(([, state]) =>
+        String(state.attributes.brew_session_id) === String(linkedSessionId)
+      );
+      if (matched) return matched[0];
+    }
+
+    const deviceId = tempAttrs.device_id;
+    if (deviceId != null) {
+      const matched = batchEntries.find(([, state]) => {
+        const attrs = state.attributes || {};
+        return (attrs.fermentation_device_ids || []).some((id) =>
+          String(id) === String(deviceId)
+        ) || (attrs.fermentation_devices || []).some((device) =>
+          String(device.device_id) === String(deviceId)
+        );
+      });
+      if (matched) return matched[0];
+    }
+
+    return null;
   }
 
   // Resolve the best available gravity reading for this device.
@@ -891,14 +847,36 @@ class GrainfatherFermentationDeviceCard extends LitElement {
     // 3. Sibling gravity entity fallback
     const deviceId = tempAttrs.device_id;
     if (deviceId != null && this.hass) {
-      const gravEntity = Object.values(this.hass.states).find((s) => {
-        return (
-          s.entity_id.endsWith('_gravity') &&
-          s.attributes?.device_id === deviceId
-        );
-      });
-      if (gravEntity && gravEntity.state !== 'unavailable' && gravEntity.state !== 'unknown') {
+      const collaboratorIds = (tempAttrs.collaborating_devices || [])
+        .map((device) => device.device_id)
+        .filter((id) => id != null);
+
+      const gravEntities = Object.values(this.hass.states).filter((s) =>
+        s.entity_id.endsWith('_gravity') &&
+        (String(s.attributes?.device_id) === String(deviceId) ||
+          collaboratorIds.some((id) => String(id) === String(s.attributes?.device_id)))
+      );
+
+      const gravEntity = gravEntities.find((s) =>
+        s.state !== 'unavailable' && s.state !== 'unknown'
+      );
+      if (gravEntity) {
         return gravEntity.state;
+      }
+
+      const linkedBatchEntityId = this._resolveLinkedBatchEntity();
+      const linkedBatchAttrs = this.hass.states[linkedBatchEntityId]?.attributes;
+      const batchDeviceIds = (linkedBatchAttrs?.fermentation_devices || [])
+        .map((device) => device.device_id)
+        .filter((id) => id != null);
+
+      const batchGravityEntity = Object.values(this.hass.states).find((s) =>
+        s.entity_id.endsWith('_gravity') &&
+        batchDeviceIds.some((id) => String(id) === String(s.attributes?.device_id)) &&
+        s.state !== 'unavailable' && s.state !== 'unknown'
+      );
+      if (batchGravityEntity) {
+        return batchGravityEntity.state;
       }
     }
 
@@ -1022,7 +1000,7 @@ class GrainfatherFermentationDeviceCard extends LitElement {
         nextStep = {
           ...nextStep,
           index: nextIndex,
-          name: rawNext.name || `Step ${nextIndex + 1}`,
+          name: rawNext.name || t(this.hass, 'card_common.step_fallback', { number: nextIndex + 1 }),
           temperature: rawNext.temperature,
           duration_minutes: nextDuration,
           minutes_elapsed: 0,
@@ -1067,15 +1045,16 @@ class GrainfatherFermentationDeviceCard extends LitElement {
 
   render() {
     if (!this.hass) return nothing;
+    if (!ensureTranslations(this.hass, () => this.requestUpdate())) return nothing;
 
     const entityId = this._resolveTemperatureEntityId();
     if (!entityId) {
-      return html`<ha-card><div class="error">${_t(this._lang(), 'editor_pick_entity')}</div></ha-card>`;
+      return html`<ha-card><div class="error">${_t(this.hass, 'pick_device')}</div></ha-card>`;
     }
 
     const tempEntity = this.hass.states[entityId];
     if (!tempEntity) {
-      return html`<ha-card><div class="error">Entity <code>${entityId}</code> ${_t(this._lang(), 'not_found')}</div></ha-card>`;
+      return html`<ha-card><div class="error">${t(this.hass, 'card_common.entity_not_found', { entity: entityId })}</div></ha-card>`;
     }
 
     const attrs       = tempEntity.attributes;
@@ -1315,7 +1294,7 @@ class GrainfatherFermentationDeviceCard extends LitElement {
               <div class="steps-title">${_t(lang, 'fermentation_steps')}</div>
               ${derivedSteps.map((step, index) => html`
                 <div class=${`step-row ${isFermenting && currentStep && index === currentStep.index ? 'current' : ''}`}>
-                  <span class="step-name">${step.name || `Step ${index + 1}`}</span>
+                  <span class="step-name">${step.name || t(this.hass, 'card_common.step_fallback', { number: index + 1 })}</span>
                   <span class="step-meta">${_fmtStepMeta(step)}</span>
                 </div>
               `)}
@@ -1503,7 +1482,7 @@ class GrainfatherFermentationDeviceCard extends LitElement {
       this._refreshLinkedEntities(pending.entityId, linkedSessionId);
     } catch (e) {
       this._clearOptimistic(linkedSessionId);
-      alert(`Error: ${e.message || e}`);
+      alert(t(this.hass, 'card_common.error', { message: e.message || e }));
     }
   }
 
@@ -1524,7 +1503,7 @@ class GrainfatherFermentationDeviceCard extends LitElement {
       this._refreshLinkedEntities(entityId, linkedSessionId);
     }).catch(e => {
       this._clearOptimistic(linkedSessionId);
-      alert(`Error: ${e.message || e}`);
+      alert(t(this.hass, 'card_common.error', { message: e.message || e }));
     });
   }
 
@@ -1568,8 +1547,8 @@ function _resolveDisplayName(attrs) {
   const fn = attrs.friendly_name || '';
   // Strip trailing sensor-type suffix to show just the device name
   return fn
-    .replace(/\s+(Temperature|Gravity|Temperatura|Grawitacja)$/i, '')
-    .trim() || 'Fermentation Device';
+    .replace(/\s+(Temperature|Gravity|Temperatura|Temperatur|Dichte|Gęstość|Grawitacja)$/i, '')
+    .trim() || t(null, 'card_fermentation_device.default_name');
 }
 
 // ---------------------------------------------------------------------------

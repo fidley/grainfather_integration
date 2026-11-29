@@ -1,44 +1,19 @@
 import { LitElement, css, html, nothing } from 'https://unpkg.com/lit@3.3.3/index.js?module';
+import { densityUnitOptions, ensureTranslations, statusLabel, t, tEditor } from './grainfather-i18n.js';
 
-const CARD_I18N = {
-  en: {
-    abv: 'ABV',
-    initial_sg: 'Initial gravity',
-    final_sg: 'Final gravity',
-    style: 'Style',
-    status: 'Status',
-    target_abv: 'Target ABV',
-    ibu: 'IBU',
-    color: 'Color',
-    batch_size: 'Batch size',
-    batch_prefix: '#',
-    id_label: 'ID',
-    editor_pick_entity: 'Choose a Grainfather batch_number sensor in the card editor.',
-    not_found: 'not found.',
-    unknown: 'Unknown',
-  },
-  pl: {
-    abv: 'ABV',
-    initial_sg: 'Gestosc poczatkowa',
-    final_sg: 'Gestosc koncowa',
-    style: 'Styl',
-    status: 'Status',
-    target_abv: 'Docelowe ABV',
-    ibu: 'IBU',
-    color: 'Kolor',
-    batch_size: 'Wielkosc warki',
-    batch_prefix: '#',
-    id_label: 'ID',
-    editor_pick_entity: 'Wybierz sensor Grainfather batch_number w edytorze karty.',
-    not_found: 'nie znaleziono.',
-    unknown: 'Nieznany',
-  },
+const CARD_KEYS = {
+  abv: 'card_brew_session.abv',
+  initial_sg: 'card_brew_session.initial_gravity',
+  final_sg: 'card_brew_session.final_gravity',
+  style: 'card_brew_session.style',
+  status: 'card_brew_session.status',
+  target_abv: 'card_brew_session.target_abv',
+  ibu: 'card_brew_session.ibu',
+  color: 'card_brew_session.color',
+  batch_size: 'card_brew_session.batch_size',
+  editor_pick_entity: 'card_brew_session.pick_entity',
+  unknown: 'card_common.unknown',
 };
-
-function _translate(lang, key) {
-  const selected = CARD_I18N[lang] || CARD_I18N.en;
-  return selected[key] || CARD_I18N.en[key] || key;
-}
 
 class GrainfatherBrewSessionCardV3 extends LitElement {
   static properties = {
@@ -245,6 +220,21 @@ class GrainfatherBrewSessionCardV3 extends LitElement {
   }
 
   static getConfigForm() {
+    ensureTranslations(_resolveHass());
+    const labels = {
+      entity: 'card_brew_session.entity',
+      show_image: 'card_brew_session.show_image',
+      density_unit: 'card_common.density_unit',
+      show_batch_variant: 'card_brew_session.show_batch_variant',
+      show_recipe_metrics: 'card_brew_session.show_recipe_metrics',
+    };
+    const helpers = {
+      entity: 'card_brew_session.entity_helper',
+      show_image: 'card_brew_session.show_image_helper_panel',
+      density_unit: 'card_common.density_unit_helper',
+      show_batch_variant: 'card_brew_session.show_batch_variant_helper',
+      show_recipe_metrics: 'card_brew_session.show_recipe_metrics_helper_compact',
+    };
     return {
       schema: [
         {
@@ -267,12 +257,7 @@ class GrainfatherBrewSessionCardV3 extends LitElement {
           selector: {
             select: {
               mode: 'dropdown',
-              options: [
-                { value: 'default', label: 'Integration default' },
-                { value: 'sg', label: 'SG' },
-                { value: 'plato', label: 'Plato' },
-                { value: 'brix', label: 'Brix' },
-              ],
+              options: densityUnitOptions(),
             },
           },
         },
@@ -293,45 +278,11 @@ class GrainfatherBrewSessionCardV3 extends LitElement {
       ],
       assertConfig: (config) => {
         if (config.entity !== undefined && typeof config.entity !== 'string') {
-          throw new Error('Entity must be a string.');
+          throw new Error(tEditor('card_brew_session.entity_must_be_string') ?? 'entity_must_be_string');
         }
       },
-      computeLabel: (schema) => {
-        if (schema.name === 'entity') {
-          return 'Brew session entity';
-        }
-        if (schema.name === 'show_image') {
-          return 'Show image';
-        }
-        if (schema.name === 'density_unit') {
-          return 'Density unit';
-        }
-        if (schema.name === 'show_batch_variant') {
-          return 'Show batch variant in header';
-        }
-        if (schema.name === 'show_recipe_metrics') {
-          return 'Show recipe metrics';
-        }
-        return undefined;
-      },
-      computeHelper: (schema) => {
-        if (schema.name === 'entity') {
-          return 'Select the Grainfather sensor ending with _batch_number.';
-        }
-        if (schema.name === 'show_image') {
-          return 'Display the recipe image panel.';
-        }
-        if (schema.name === 'density_unit') {
-          return 'Display gravity values as Integration default, SG, Plato, or Brix.';
-        }
-        if (schema.name === 'show_batch_variant') {
-          return 'When enabled, header badge shows session and batch variant (session · variant).';
-        }
-        if (schema.name === 'show_recipe_metrics') {
-          return 'Display extra recipe metric tiles (Target ABV, IBU, Color, Batch size) when available.';
-        }
-        return undefined;
-      },
+      computeLabel: (schema) => (labels[schema.name] ? tEditor(labels[schema.name]) : undefined),
+      computeHelper: (schema) => (helpers[schema.name] ? tEditor(helpers[schema.name]) : undefined),
     };
   }
 
@@ -374,18 +325,15 @@ class GrainfatherBrewSessionCardV3 extends LitElement {
     return unit ? `${value} ${unit}` : String(value);
   }
 
-  _lang() {
-    const raw = String(this.hass?.language || 'en').toLowerCase();
-    const short = raw.split('-')[0];
-    return CARD_I18N[short] ? short : 'en';
-  }
-
   _t(key) {
-    return _translate(this._lang(), key);
+    return t(this.hass, CARD_KEYS[key] ?? key);
   }
 
   render() {
     if (!this.hass) {
+      return nothing;
+    }
+    if (!ensureTranslations(this.hass, () => this.requestUpdate())) {
       return nothing;
     }
 
@@ -402,14 +350,14 @@ class GrainfatherBrewSessionCardV3 extends LitElement {
     if (!entity) {
       return html`
         <ha-card>
-          <div class="error">Entity <code>${entityId}</code> ${this._t('not_found')}</div>
+          <div class="error">${t(this.hass, 'card_common.entity_not_found', { entity: entityId })}</div>
         </ha-card>
       `;
     }
 
     const attrs = entity.attributes;
     const sessionName = attrs.session_name || attrs.recipe_name || '—';
-    const status = attrs.status || this._t('unknown');
+    const status = statusLabel(this.hass, attrs.status);
     const style = attrs.style_name || attrs.style || this._stateValue('style', this._t('unknown'));
     const imageUrl = attrs.recipe_image_url;
     const batchVariantName = attrs.batch_variant_name || null;
@@ -441,7 +389,7 @@ class GrainfatherBrewSessionCardV3 extends LitElement {
     return html`
       <ha-card>
         <div class="header">
-          <div class="batch-id">${this._t('batch_prefix')}${batchNumber}</div>
+          <div class="batch-id">#${batchNumber}</div>
           <div class="session-badge">${sessionBadge}</div>
         </div>
 
@@ -451,7 +399,7 @@ class GrainfatherBrewSessionCardV3 extends LitElement {
                 <div class="metric image-metric">
                   <div class="image-wrap">
                     ${imageUrl
-                      ? html`<img src=${imageUrl} alt="Recipe image" />`
+                      ? html`<img src=${imageUrl} alt=${t(this.hass, 'card_common.recipe_image')} />`
                       : html`<div class="image-fallback">🍺</div>`}
                   </div>
                 </div>

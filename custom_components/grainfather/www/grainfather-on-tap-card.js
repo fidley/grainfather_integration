@@ -1,25 +1,4 @@
-const I18N = {
-  en: {
-    title: 'On Tap',
-    coming_soon_title: 'Comming Soon',
-    empty: 'No beers are currently serving.',
-    empty_coming_soon: 'No beers are currently brewing or fermenting.',
-    no_coming_soon_statuses_enabled: 'No statuses selected for Comming Soon.',
-    no_sections_enabled: 'Enable at least one section in card configuration.',
-    batch_name_unknown: 'Unnamed batch',
-    style_unknown: 'Unknown style',
-  },
-  pl: {
-    title: 'On Tap',
-    coming_soon_title: 'Comming Soon',
-    empty: 'Aktualnie nic nie jest serwowane.',
-    empty_coming_soon: 'Aktualnie nic nie jest w warzeniu ani fermentacji.',
-    no_coming_soon_statuses_enabled: 'Nie wybrano statusow dla sekcji Comming Soon.',
-    no_sections_enabled: 'Wlacz przynajmniej jedna sekcje w konfiguracji karty.',
-    batch_name_unknown: 'Nienazwana warka',
-    style_unknown: 'Nieznany styl',
-  },
-};
+import { densityUnitOptions, ensureTranslations, t, tEditor } from './grainfather-i18n.js';
 
 class GrainfatherOnTapCard extends HTMLElement {
   constructor() {
@@ -75,7 +54,7 @@ class GrainfatherOnTapCard extends HTMLElement {
       if (merged.max_items !== undefined) {
         const n = Number(merged.max_items);
         if (!Number.isFinite(n) || n < 1) {
-          throw new Error('max_items must be a positive number.');
+          throw new Error(tEditor('card_on_tap.max_items_invalid') ?? 'max_items_invalid');
         }
         merged.max_items = Math.floor(n);
       }
@@ -101,6 +80,16 @@ class GrainfatherOnTapCard extends HTMLElement {
   }
 
   static getConfigForm() {
+    ensureTranslations(_resolveHass());
+    const fields = [
+      'show_on_tap',
+      'show_coming_soon',
+      'show_notes',
+      'coming_soon_show_brewing',
+      'coming_soon_show_fermenting',
+      'coming_soon_show_conditioning',
+      'max_items',
+    ];
     return {
       schema: [
         {
@@ -110,12 +99,7 @@ class GrainfatherOnTapCard extends HTMLElement {
           selector: {
             select: {
               mode: 'dropdown',
-              options: [
-                { value: 'default', label: 'Integration default' },
-                { value: 'sg', label: 'SG' },
-                { value: 'plato', label: 'Plato' },
-                { value: 'brix', label: 'Brix' },
-              ],
+              options: densityUnitOptions(),
             },
           },
         },
@@ -181,26 +165,12 @@ class GrainfatherOnTapCard extends HTMLElement {
         },
       ],
       computeLabel: (schema) => {
-        if (schema.name === 'density_unit') return 'Density unit';
-        if (schema.name === 'show_on_tap') return 'Show On Tap';
-        if (schema.name === 'show_coming_soon') return 'Show Comming Soon';
-        if (schema.name === 'show_notes') return 'Show notes';
-        if (schema.name === 'coming_soon_show_brewing') return 'Comming Soon: show brewing';
-        if (schema.name === 'coming_soon_show_fermenting') return 'Comming Soon: show fermenting';
-        if (schema.name === 'coming_soon_show_conditioning') return 'Comming Soon: show conditioning';
-        if (schema.name === 'max_items') return 'Max beers shown';
-        return undefined;
+        if (schema.name === 'density_unit') return tEditor('card_common.density_unit');
+        return fields.includes(schema.name) ? tEditor(`card_on_tap.${schema.name}`) : undefined;
       },
       computeHelper: (schema) => {
-        if (schema.name === 'density_unit') return 'Display gravity values as Integration default, SG, Plato, or Brix.';
-        if (schema.name === 'show_on_tap') return 'Display beers with serving status.';
-        if (schema.name === 'show_coming_soon') return 'Display beers with brewing and fermenting statuses.';
-        if (schema.name === 'show_notes') return 'Display notes from brew session payload when available.';
-        if (schema.name === 'coming_soon_show_brewing') return 'Include brewing status in Comming Soon section.';
-        if (schema.name === 'coming_soon_show_fermenting') return 'Include fermenting status in Comming Soon section.';
-        if (schema.name === 'coming_soon_show_conditioning') return 'Include conditioning status in Comming Soon section.';
-        if (schema.name === 'max_items') return 'Limit the number of serving beers listed on the board.';
-        return undefined;
+        if (schema.name === 'density_unit') return tEditor('card_common.density_unit_helper');
+        return fields.includes(schema.name) ? tEditor(`card_on_tap.${schema.name}_helper`) : undefined;
       },
     };
   }
@@ -213,15 +183,9 @@ class GrainfatherOnTapCard extends HTMLElement {
     return { columns: 'full' };
   }
 
-  _lang() {
-    const hassLang = this._hass && this._hass.language ? String(this._hass.language) : 'en';
-    const short = hassLang.toLowerCase().split('-')[0];
-    return I18N[short] ? short : 'en';
-  }
-
   _renderError(error) {
     if (!this.shadowRoot) return;
-    const errorMsg = error && error.message ? error.message : 'Unknown error occurred';
+    const errorMsg = error && error.message ? error.message : this._t('error_unknown');
     this.shadowRoot.innerHTML = `
       <style>
         :host { display: block; }
@@ -257,17 +221,16 @@ class GrainfatherOnTapCard extends HTMLElement {
       </style>
       <ha-card>
         <div class="error-content">
-          <div class="error-title">Configuration Error</div>
+          <div class="error-title">${_escapeHtml(this._t('error_title'))}</div>
           <div class="error-message">${_escapeHtml(errorMsg)}</div>
-          <div class="refresh-hint">Try refreshing the page or reloading the dashboard.</div>
+          <div class="refresh-hint">${_escapeHtml(this._t('refresh_hint'))}</div>
         </div>
       </ha-card>
     `;
   }
 
   _t(key) {
-    const pack = I18N[this._lang()] || I18N.en;
-    return pack[key] || I18N.en[key] || key;
+    return t(this._hass, `card_on_tap.${key}`);
   }
 
   _formatAbv(raw) {
@@ -364,6 +327,7 @@ class GrainfatherOnTapCard extends HTMLElement {
   _render() {
     try {
       if (!this.shadowRoot) return;
+      if (!ensureTranslations(this._hass, () => this._render())) return;
 
       const showOnTap = this._config && this._config.show_on_tap !== false;
       const showCommingSoon = this._config && this._config.show_coming_soon !== false;
@@ -656,6 +620,14 @@ function _convertSgToPlato(sg) {
 
 function _convertSgToBrix(sg) {
   return (((182.4601 * sg) - 775.6821) * sg + 1262.7794) * sg - 669.5622;
+}
+
+function _resolveHass() {
+  const root = document.querySelector('home-assistant');
+  if (!root) return null;
+  if (root.hass) return root.hass;
+  const main = root.shadowRoot?.querySelector('home-assistant-main');
+  return main?.hass || null;
 }
 
 function _escapeHtml(value) {

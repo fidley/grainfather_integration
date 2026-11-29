@@ -371,7 +371,8 @@ def _gravity_fallback(
                 d.last_specific_gravity
                 for d in snapshot.fermentation_devices
                 if d.device_id != device.device_id
-                and str(_resolved_linked_session_id(d, snapshot)) == str(linked_session_id)
+                and str(_resolved_linked_session_id(d, snapshot))
+                == str(linked_session_id)
                 and d.last_specific_gravity is not None
             ),
             None,
@@ -879,7 +880,9 @@ class GrainfatherFermDeviceTemperatureSensor(
             "device_id": device.device_id,
             "last_heard": device.last_heard,
             "last_specific_gravity": device.last_specific_gravity,
-            "linked_brew_session_id": _resolved_linked_session_id(device, self.coordinator.data),
+            "linked_brew_session_id": _resolved_linked_session_id(
+                device, self.coordinator.data
+            ),
             "linked_brew_session_name": device.linked_brew_session_name,
             "is_controller_linked": device.is_controller_linked,
             "collaborating_devices": collaborators,
@@ -950,7 +953,9 @@ class GrainfatherFermDeviceGravitySensor(
         return {
             "device_id": device.device_id,
             "last_heard": device.last_heard,
-            "linked_brew_session_id": _resolved_linked_session_id(device, self.coordinator.data),
+            "linked_brew_session_id": _resolved_linked_session_id(
+                device, self.coordinator.data
+            ),
             "linked_brew_session_name": device.linked_brew_session_name,
             "collaborating_devices": collaborators,
             "default_density_unit": self.coordinator.entry.options.get(
@@ -1043,6 +1048,8 @@ class GrainfatherFermDeviceTargetTemperatureSensor(
             "grainfather_entity_type": "fermentation_device",
             "device_id": device.device_id,
             "last_heard": device.last_heard,
-            "linked_brew_session_id": _resolved_linked_session_id(device, self.coordinator.data),
+            "linked_brew_session_id": _resolved_linked_session_id(
+                device, self.coordinator.data
+            ),
             "linked_brew_session_name": device.linked_brew_session_name,
         }

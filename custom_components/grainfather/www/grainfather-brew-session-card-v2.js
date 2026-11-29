@@ -745,6 +745,19 @@ function _ingredientDetail(item, useSmallUnits) {
   if (item.time != null && item.time !== '') {
     parts.push(`${item.time} min`);
   }
+  if (item.ibu != null && item.ibu !== '') {
+    parts.push(`${Number(item.ibu).toFixed(1)} IBU`);
+  }
+  if (item.aa != null && item.aa !== '') {
+    parts.push(`${Number(item.aa).toFixed(1)}% AA`);
+  }
+  if (item.lovibond != null && item.lovibond !== '') {
+    const lovibond = Number(item.lovibond);
+    if (Number.isFinite(lovibond)) {
+      const srm = 1.3546 * Math.pow(lovibond, 0.68) - 0.254;
+      parts.push(`${Math.max(0, srm).toFixed(1)} SRM`);
+    }
+  }
   return parts.join(' · ');
 }
 

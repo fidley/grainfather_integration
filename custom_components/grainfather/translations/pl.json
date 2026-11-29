@@ -1,0 +1,91 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Połącz z Grainfather",
+        "description": "Wprowadź dane logowania do konta Grainfather.",
+        "data": {
+          "email": "Adres e-mail",
+          "password": "Hasło"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Uwierzytelnianie nie powiodło się.",
+      "cannot_connect": "Nie można połączyć się z Grainfather."
+    },
+    "abort": {
+      "already_configured": "To konto Grainfather jest już skonfigurowane."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Opcje",
+        "data": {
+          "scan_interval": "Interwał aktualizacji w stanie spoczynku (sekundy)",
+          "active_scan_interval": "Interwał aktualizacji podczas działania (sekundy)",
+          "include_completed_sessions": "Uwzględnij zakończone sesje warzenia"
+        },
+        "data_description": {
+          "scan_interval": "Jak często (w sekundach) odpytywana jest chmura API Grainfather w stanie spoczynku (brak aktywnego warzenia). Minimum 60 s, maksimum 3600 s.",
+          "active_scan_interval": "Jak często (w sekundach) odpytywane jest API podczas aktywnego warzenia lub fermentacji oraz krótko po zmianie. Minimum 60 s, maksimum 3600 s.",
+          "include_completed_sessions": "Po wyłączeniu zakończone sesje są filtrowane z danych integracji, a encje stają się niedostępne."
+        }
+      }
+    }
+  }, 
+  "entity": {
+    "image": {
+      "integration_icon": {
+        "name": "Ikona integracji"
+      },
+      "session_recipe_image": {
+        "name": "Zdjęcie przepisu"
+      }
+    },
+    "select": {
+      "session_status": {
+        "name": "Status",
+        "state": {
+          "planning": "Planowanie",
+          "brewing": "Warzenie",
+          "fermenting": "Fermentacja",
+          "conditioning": "Leżakowanie",
+          "completed": "Zakończono",
+          "serving": "Serwowanie"
+        }
+      }
+    },
+    "sensor": {
+      "session_status": { "name": "Status" },
+      "session_abv": { "name": "Alkohol" },
+      "session_style": { "name": "Styl" },
+      "session_original_gravity": { "name": "Gęstość początkowa" },
+      "session_original_gravity_plato": { "name": "Gęstość początkowa (Plato)" },
+      "session_final_gravity": { "name": "Gęstość końcowa" },
+      "session_final_gravity_plato": { "name": "Gęstość końcowa (Plato)" },
+      "session_batch_number": { "name": "Numer warki" },
+      "session_batch_variant_name": { "name": "Wariant warki" },
+      "session_recipe_image_url": { "name": "Zdjęcie przepisu" },
+      "session_target_abv": { "name": "Docelowy % Alk." },
+      "session_ibu": { "name": "IBU" },
+      "session_color_srm": { "name": "Kolor" },
+      "session_calories": { "name": "Kalorie" },
+      "session_batch_size": { "name": "Wielkość warki" },
+      "session_boil_time": { "name": "Czas gotowania" },
+      "session_pre_boil_gravity": { "name": "Gęstość przed gotowaniem" },
+      "session_pre_boil_gravity_plato": { "name": "Gęstość przed gotowaniem (Plato)" },
+      "session_conditioning_temperature": { "name": "Temperatura leżakowania" },
+      "session_conditioning_duration": { "name": "Czas leżakowania" },
+      "session_ferment_volume": { "name": "Objętość fermentacji" },
+      "session_priming_sugar": { "name": "Cukier refermentacyjny" },
+      "session_recipe_info": { "name": "Przepis" },
+      "fermdevice_active_charge": { "name": "Aktywna warka" },
+      "fermdevice_temperature": { "name": "Temperatura" },
+      "fermdevice_target_temperature": { "name": "Temperatura docelowa" },
+      "fermdevice_gravity": { "name": "Gęstość" },
+      "fermdevice_gravity_plato": { "name": "Gęstość (Plato)" }
+    }
+  }
+}

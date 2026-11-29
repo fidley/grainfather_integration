@@ -5,15 +5,17 @@ from custom_components.grainfather.api import (
     GrainfatherApiClient,
     GrainfatherApiError,
     _select_active_brew_session,
-    build_brew_session_update_payload,
     brew_session_device_identifier,
     brew_session_display_name,
     brew_session_unique_fragment,
+    build_brew_session_update_payload,
     parse_account_payload,
     parse_batch_payload,
     parse_fermentation_device_history_payload,
     parse_fermentation_device_history_points,
     parse_fermentation_devices_payload,
+    parse_recipe_payload,
+    serialize_recipe_ingredients,
 )
 from custom_components.grainfather.const import (
     brew_session_status_name,
@@ -51,7 +53,10 @@ def test_parse_batch_payload() -> None:
         "original_gravity": 1.0484,
         "final_gravity": 1.0122,
         "fermentation_devices": [80971, 69883],
-        "recipe": {"name": "Orange IPA", "image": {"url": "https://example.com/ipa.jpg"}},
+        "recipe": {
+            "name": "Orange IPA",
+            "image": {"url": "https://example.com/ipa.jpg"},
+        },
         "equipment_profile": {"name": "Grainfather-G40"},
     }
 
@@ -155,6 +160,299 @@ def test_parse_batch_payload_reads_batch_variant_from_object() -> None:
 
     assert batch is not None
     assert batch.batch_variant_name == "Fermenter 3"
+
+
+def test_parse_recipe_payload_extracts_metrics_and_ingredients() -> None:
+    payload = {
+        "id": 1104689,
+        "name": "Orange IPA",
+        "abv": "6.5",
+        "ibu": "45.2",
+        "srm": "8.1",
+        "calories": "210",
+        "batch_size": "23",
+        "boil_time": "60",
+        "og": "1.0484",
+        "fg": "1.0122",
+        "unit_type_id": 10,
+        "fermentables": [
+            {
+                "name": "Pale Ale Malt",
+                "amount": "5.0",
+                "ppg": "37",
+                "lovibond": "2.5",
+                "supplier": "X",
+            },
+        ],
+        "hops": [
+            {
+                "name": "Citra",
+                "amount": "50",
+                "aa": "12.0",
+                "time": 15,
+                "ibu": "20.1",
+                "order": 1,
+            },
+        ],
+        "yeasts": [
+            {
+                "name": "US-05",
+                "attenuation": "81",
+                "amount": "1",
+                "unit": "pkg",
+                "product_code": "US05",
+            },
+        ],
+        "mash_steps": [
+            {"name": "Mash", "temperature": "66", "time": 60, "order": 0},
+        ],
+    }
+
+    recipe = parse_recipe_payload(payload)
+
+    assert recipe is not None
+    assert recipe.recipe_id == 1104689
+    assert recipe.name == "Orange IPA"
+    assert recipe.abv == 6.5
+    assert recipe.ibu == 45.2
+    assert recipe.srm == 8.1
+    assert recipe.calories == 210
+    assert recipe.batch_size == 23
+    assert recipe.boil_time == 60
+    assert recipe.og == 1.0484
+    assert recipe.fg == 1.0122
+    assert recipe.fermentables[0]["name"] == "Pale Ale Malt"
+    assert recipe.fermentables[0]["unit"] == "kg"
+    assert recipe.fermentables[0]["ppg"] == 37
+    assert recipe.hops[0]["name"] == "Citra"
+    assert recipe.hops[0]["unit"] == "g"
+    assert recipe.hops[0]["aa"] == 12.0
+    assert recipe.yeasts[0]["attenuation"] == 81
+    assert recipe.mash_steps[0]["temperature"] == 66
+
+
+def test_parse_recipe_payload_returns_none_for_empty() -> None:
+    assert parse_recipe_payload(None) is None
+    assert parse_recipe_payload({}) is None
+
+
+def test_parse_batch_payload_attaches_embedded_recipe() -> None:
+    payload = {
+        "id": 1378631,
+        "session_name": "Orange IPA #271",
+        "recipe": {
+            "id": 12,
+            "name": "Orange IPA",
+            "abv": 6.5,
+            "ibu": 45.0,
+        },
+    }
+
+    batch = parse_batch_payload(payload)
+
+    assert batch is not None
+    assert batch.recipe is not None
+    assert batch.recipe.abv == 6.5
+    assert batch.recipe.ibu == 45.0
+
+
+def test_parse_batch_payload_recipe_is_none_without_recipe_object() -> None:
+    batch = parse_batch_payload({"id": 1, "session_name": "Session"})
+
+    assert batch is not None
+    assert batch.recipe is None
+
+
+def test_async_get_snapshot_fetches_recipe_only_when_embedded_is_insufficient() -> None:
+    class FakeGrainfatherApiClient(GrainfatherApiClient):
+        def __init__(self) -> None:
+            self._session = None
+            self._email = ""
+            self._password = ""
+            self._base_url = "https://community.grainfather.com/api"
+            self._access_token = "token"
+            self._account = None
+            self.recipe_fetch_ids: list[int] = []
+
+        async def async_get_brew_sessions(self) -> list[dict[str, Any]]:
+            # Two sessions share recipe 12 (needs fetch); one has a complete recipe 99.
+            return [
+                {"id": 1, "status": 10, "recipe": {"id": 12, "name": "IPA"}},
+                {"id": 2, "status": 10, "recipe": {"id": 12, "name": "IPA"}},
+                {
+                    "id": 3,
+                    "status": 10,
+                    "recipe": {
+                        "id": 99,
+                        "name": "Stout",
+                        "abv": 5.0,
+                        "ibu": 30.0,
+                        "srm": 40.0,
+                        "calories": 180.0,
+                        "batch_size": 20.0,
+                        "boil_time": 60,
+                        "hops": [{"name": "Fuggle"}],
+                    },
+                },
+            ]
+
+        async def async_get_recipe(self, recipe_id: int) -> dict[str, Any]:
+            self.recipe_fetch_ids.append(recipe_id)
+            return {
+                "id": recipe_id,
+                "name": "IPA",
+                "abv": 6.5,
+                "ibu": 45.0,
+                "srm": 8.0,
+                "calories": 210.0,
+                "batch_size": 23.0,
+                "boil_time": 60,
+                "hops": [{"name": "Citra"}],
+            }
+
+        async def _request_json(
+            self,
+            method: str,
+            path: str,
+            *,
+            json_payload=None,
+            query_params=None,
+            retry_on_auth_error: bool = True,
+        ):
+            del method, path, json_payload, query_params, retry_on_auth_error
+            return []
+
+        async def async_get_fermentation_device_history(
+            self,
+            device_id: int,
+            *,
+            from_date: str = "2001-01-07",
+            data_format: str = "raw",
+            metric: bool = True,
+        ) -> list[dict[str, Any]]:
+            del device_id, from_date, data_format, metric
+            return []
+
+    client = FakeGrainfatherApiClient()
+
+    snapshot = asyncio.run(client.async_get_snapshot())
+
+    # Recipe 12 is cached for its second session; recipe 99 is never fetched.
+    assert client.recipe_fetch_ids == [12]
+    sessions = {s.batch_id: s for s in snapshot.brew_sessions}
+    assert sessions[1].recipe is not None and sessions[1].recipe.abv == 6.5
+    assert sessions[2].recipe is not None and sessions[2].recipe.abv == 6.5
+    assert sessions[3].recipe is not None and sessions[3].recipe.abv == 5.0
+
+
+def test_async_get_snapshot_recipe_fetch_failure_degrades_gracefully() -> None:
+    class FakeGrainfatherApiClient(GrainfatherApiClient):
+        def __init__(self) -> None:
+            self._session = None
+            self._email = ""
+            self._password = ""
+            self._base_url = "https://community.grainfather.com/api"
+            self._access_token = "token"
+            self._account = None
+
+        async def async_get_brew_sessions(self) -> list[dict[str, Any]]:
+            return [{"id": 1, "status": 10, "recipe": {"id": 12, "name": "IPA"}}]
+
+        async def async_get_recipe(self, recipe_id: int) -> dict[str, Any]:
+            raise GrainfatherApiError("boom")
+
+        async def _request_json(
+            self,
+            method: str,
+            path: str,
+            *,
+            json_payload=None,
+            query_params=None,
+            retry_on_auth_error: bool = True,
+        ):
+            del method, path, json_payload, query_params, retry_on_auth_error
+            return []
+
+        async def async_get_fermentation_device_history(
+            self,
+            device_id: int,
+            *,
+            from_date: str = "2001-01-07",
+            data_format: str = "raw",
+            metric: bool = True,
+        ) -> list[dict[str, Any]]:
+            del device_id, from_date, data_format, metric
+            return []
+
+    client = FakeGrainfatherApiClient()
+
+    snapshot = asyncio.run(client.async_get_snapshot())
+
+    assert len(snapshot.brew_sessions) == 1
+    # Embedded (limited) recipe is kept; metrics stay None without raising.
+    assert snapshot.brew_sessions[0].recipe is not None
+    assert snapshot.brew_sessions[0].recipe.abv is None
+
+
+def test_serialize_recipe_ingredients_caps_and_handles_none() -> None:
+    payload = {
+        "id": 1,
+        "name": "IPA",
+        "unit_type_id": 20,
+        "fermentables": [{"name": f"F{i}"} for i in range(50)],
+        "hops": [{"name": "Citra", "amount": "1.5"}],
+        "yeasts": [],
+        "mash_steps": [{"name": "Mash", "temperature": 66}],
+    }
+    recipe = parse_recipe_payload(payload)
+
+    serialized = serialize_recipe_ingredients(recipe, 30)
+
+    assert len(serialized["fermentables"]) == 30
+    assert serialized["fermentables"][0]["name"] == "F0"
+    assert serialized["hops"] == [
+        {
+            "name": "Citra",
+            "amount": 1.5,
+            "unit": "oz",
+            "aa": None,
+            "time": None,
+            "ibu": None,
+            "order": None,
+        }
+    ]
+    assert serialized["yeasts"] == []
+    assert serialized["mash_steps"][0]["temperature"] == 66
+
+    # None recipe yields empty lists (empty-list handling).
+    empty = serialize_recipe_ingredients(None, 30)
+    assert empty == {"fermentables": [], "hops": [], "yeasts": [], "mash_steps": []}
+
+
+def test_parse_batch_payload_retains_raw_conditioning_and_priming_fields() -> None:
+    payload = {
+        "id": 1378631,
+        "session_name": "Orange IPA #271",
+        "pre_boil_gravity": 1.041,
+        "conditioning_temperature": 4.0,
+        "conditioning_duration": 14,
+        "ferment_volume_actual": 22.5,
+        "priming_sugar_type": "Dextrose",
+        "priming_sugar_amount": 120.0,
+    }
+
+    batch = parse_batch_payload(payload)
+
+    assert batch is not None
+    # Raw fields the sensor readers consume must survive in raw_payload.
+    assert batch.raw_payload["pre_boil_gravity"] == 1.041
+    assert batch.raw_payload["conditioning_temperature"] == 4.0
+    assert batch.raw_payload["conditioning_duration"] == 14
+    assert batch.raw_payload["ferment_volume_actual"] == 22.5
+    assert batch.raw_payload["priming_sugar_type"] == "Dextrose"
+    assert batch.raw_payload["priming_sugar_amount"] == 120.0
+    # Missing keys are simply absent, so readers fall back to None.
+    assert "ferment_volume_est" not in batch.raw_payload
 
 
 def test_parse_fermentation_devices_payload() -> None:
@@ -317,7 +615,9 @@ def test_parse_fermentation_device_history_payload() -> None:
     dict_payload = {"data": [{"temperature": 21.0}]}
 
     assert parse_fermentation_device_history_payload(list_payload) == list_payload
-    assert parse_fermentation_device_history_payload(dict_payload) == [{"temperature": 21.0}]
+    assert parse_fermentation_device_history_payload(dict_payload) == [
+        {"temperature": 21.0}
+    ]
     assert parse_fermentation_device_history_payload({"data": "invalid"}) == []
     assert parse_fermentation_device_history_payload("invalid") == []
 
@@ -345,6 +645,32 @@ def test_parse_fermentation_device_history_points() -> None:
     assert points[0].brew_session_id == 1378631
     assert points[0].temperature == 20.1
     assert points[0].specific_gravity == 1.011
+
+
+def test_parse_fermentation_device_history_points_reads_target_temperature() -> None:
+    payload = [
+        {
+            "timestamp": "2026-04-09T10:00:00Z",
+            "temperature": "18.0",
+            "target_temperature": "19.0",
+            "brew_session_id": 1378631,
+        },
+        {
+            # Controller reading with only a target temperature must be kept.
+            "timestamp": "2026-04-09T11:00:00Z",
+            "target_temperature": "19.5",
+            "brew_session_id": 1378631,
+        },
+    ]
+
+    points = parse_fermentation_device_history_points(payload, 42)
+
+    assert len(points) == 2
+    assert points[0].temperature == 18.0
+    assert points[0].target_temperature == 19.0
+    assert points[1].temperature is None
+    assert points[1].specific_gravity is None
+    assert points[1].target_temperature == 19.5
 
 
 def test_async_get_fermentation_device_history_uses_expected_query_params() -> None:
@@ -540,7 +866,9 @@ def test_async_get_snapshot_preserves_style_from_summary_when_detail_omits_it() 
     assert snapshot.brew_sessions[0].style_name == "American IPA"
 
 
-def test_async_set_fermentation_step_duration_updates_temperature_and_ramp_fields() -> None:
+def test_async_set_fermentation_step_duration_updates_temperature_and_ramp_fields() -> (
+    None
+):
     class FakeGrainfatherApiClient(GrainfatherApiClient):
         def __init__(self) -> None:
             self._session = None
@@ -669,7 +997,7 @@ def test_async_set_fermentation_step_duration_can_clear_finish_temperature() -> 
     assert updated.fermentation_steps[0].finish_temperature is None
 
 
-def test_async_set_fermentation_steps_raises_when_status_is_conditioning_or_higher() -> None:
+def test_async_set_fermentation_steps_rejects_conditioning_status() -> None:
     class FakeGrainfatherApiClient(GrainfatherApiClient):
         def __init__(self) -> None:
             self._session = None

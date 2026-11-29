@@ -23,11 +23,13 @@
       "init": {
         "title": "Grainfather options",
         "data": {
-          "scan_interval": "Update interval (seconds)",
+          "scan_interval": "Idle update interval (seconds)",
+          "active_scan_interval": "Active update interval (seconds)",
           "include_completed_sessions": "Include completed brew sessions"
         },
         "data_description": {
-          "scan_interval": "How often (in seconds) to poll the Grainfather cloud API. Minimum 60 s, maximum 3600 s.",
+          "scan_interval": "How often (in seconds) to poll the Grainfather cloud API while idle (no active brew). Minimum 60 s, maximum 3600 s.",
+          "active_scan_interval": "How often (in seconds) to poll while a brew is actively brewing or fermenting, and briefly after you make a change. Minimum 60 s, maximum 3600 s.",
           "include_completed_sessions": "If disabled, completed sessions are filtered out from integration data and entities become unavailable."
         }
       }
@@ -68,8 +70,14 @@
       "session_original_gravity": {
         "name": "Original Gravity"
       },
+      "session_original_gravity_plato": {
+        "name": "Original Gravity (Plato)"
+      },
       "session_final_gravity": {
         "name": "Final Gravity"
+      },
+      "session_final_gravity_plato": {
+        "name": "Final Gravity (Plato)"
       },
       "session_batch_number": {
         "name": "Batch Number"
@@ -80,11 +88,59 @@
       "session_recipe_image_url": {
         "name": "Recipe Image"
       },
+      "session_target_abv": {
+        "name": "Target ABV"
+      },
+      "session_ibu": {
+        "name": "IBU"
+      },
+      "session_color_srm": {
+        "name": "Color"
+      },
+      "session_calories": {
+        "name": "Calories"
+      },
+      "session_batch_size": {
+        "name": "Batch Size"
+      },
+      "session_boil_time": {
+        "name": "Boil Time"
+      },
+      "session_pre_boil_gravity": {
+        "name": "Pre-Boil Gravity"
+      },
+      "session_pre_boil_gravity_plato": {
+        "name": "Pre-Boil Gravity (Plato)"
+      },
+      "session_conditioning_temperature": {
+        "name": "Conditioning Temperature"
+      },
+      "session_conditioning_duration": {
+        "name": "Conditioning Duration"
+      },
+      "session_ferment_volume": {
+        "name": "Fermentation Volume"
+      },
+      "session_priming_sugar": {
+        "name": "Priming Sugar"
+      },
+      "session_recipe_info": {
+        "name": "Recipe"
+      },
+      "fermdevice_active_charge": {
+        "name": "Active Charge"
+      },
       "fermdevice_temperature": {
         "name": "Temperature"
       },
+      "fermdevice_target_temperature": {
+        "name": "Target Temperature"
+      },
       "fermdevice_gravity": {
         "name": "Gravity"
+      },
+      "fermdevice_gravity_plato": {
+        "name": "Gravity (Plato)"
       }
     }
   }

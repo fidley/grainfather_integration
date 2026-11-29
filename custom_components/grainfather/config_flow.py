@@ -3,17 +3,22 @@ from __future__ import annotations
 from typing import Any
 
 import voluptuous as vol
-
 from homeassistant import config_entries
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .api import GrainfatherApiClient, GrainfatherAuthenticationError, GrainfatherApiError
+from .api import (
+    GrainfatherApiClient,
+    GrainfatherApiError,
+    GrainfatherAuthenticationError,
+)
 from .const import (
+    CONF_ACTIVE_SCAN_INTERVAL,
     CONF_DEFAULT_DENSITY_UNIT,
     CONF_EMAIL,
     CONF_INCLUDE_COMPLETED_SESSIONS,
     CONF_PASSWORD,
     CONF_SCAN_INTERVAL,
+    DEFAULT_ACTIVE_SCAN_INTERVAL,
     DEFAULT_DENSITY_UNIT,
     DEFAULT_INCLUDE_COMPLETED_SESSIONS,
     DEFAULT_SCAN_INTERVAL,
@@ -49,7 +54,9 @@ class GrainfatherConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             except GrainfatherApiError:
                 errors["base"] = "cannot_connect"
             else:
-                return self.async_create_entry(title=user_input[CONF_EMAIL], data=user_input)
+                return self.async_create_entry(
+                    title=user_input[CONF_EMAIL], data=user_input
+                )
 
         return self.async_show_form(
             step_id="user",
@@ -79,6 +86,9 @@ class GrainfatherOptionsFlow(config_entries.OptionsFlow):
         current_interval = self.config_entry.options.get(
             CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL
         )
+        current_active_interval = self.config_entry.options.get(
+            CONF_ACTIVE_SCAN_INTERVAL, DEFAULT_ACTIVE_SCAN_INTERVAL
+        )
         include_completed = self.config_entry.options.get(
             CONF_INCLUDE_COMPLETED_SESSIONS,
             DEFAULT_INCLUDE_COMPLETED_SESSIONS,
@@ -97,6 +107,13 @@ class GrainfatherOptionsFlow(config_entries.OptionsFlow):
                         vol.Range(min=MIN_SCAN_INTERVAL, max=MAX_SCAN_INTERVAL),
                     ),
                     vol.Required(
+                        CONF_ACTIVE_SCAN_INTERVAL,
+                        default=current_active_interval,
+                    ): vol.All(
+                        vol.Coerce(int),
+                        vol.Range(min=MIN_SCAN_INTERVAL, max=MAX_SCAN_INTERVAL),
+                    ),
+                    vol.Required(
                         CONF_INCLUDE_COMPLETED_SESSIONS,
                         default=include_completed,
                     ): bool,
@@ -107,4 +124,3 @@ class GrainfatherOptionsFlow(config_entries.OptionsFlow):
                 }
             ),
         )
-

@@ -1,4 +1,5 @@
-import { LitElement, css, html, nothing } from 'https://unpkg.com/lit@3.3.0/index.js?module';
+import { LitElement, css, html, nothing } from 'https://unpkg.com/lit@3.3.3/index.js?module';
+import { renderFermentationGraphs, sgToBrix, sgToPlato } from './grainfather-fermentation-graphs.js';
 
 class GrainfatherBrewSessionCard extends LitElement {
   static properties = {
@@ -57,6 +58,7 @@ class GrainfatherBrewSessionCard extends LitElement {
     }
 
     .body { padding: 12px 16px 16px; }
+    grainfather-fermentation-graphs { margin-top: 8px; }
 
     .title {
       font-size: 1.1rem;
@@ -152,6 +154,21 @@ class GrainfatherBrewSessionCard extends LitElement {
     .step-name { color: #e8ebef; font-weight: 500; }
     .step-meta { color: #8fa0b4; font-size: 0.75rem; text-align: right; }
 
+    .ingredient-group { margin-bottom: 8px; }
+    .ingredient-group:last-child { margin-bottom: 0; }
+
+    .ingredient-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.8rem;
+      padding: 3px 0;
+      gap: 12px;
+    }
+
+    .ingredient-name { color: #e8ebef; font-weight: 500; }
+    .ingredient-detail { color: #8fa0b4; font-size: 0.75rem; text-align: right; }
+
     .error {
       padding: 16px;
       color: var(--error-color, red);
@@ -186,6 +203,8 @@ class GrainfatherBrewSessionCard extends LitElement {
       show_status_dates: true,
       show_fermentation_steps: true,
       show_batch_variant_name: true,
+      show_recipe_metrics: true,
+      show_recipe_ingredients: true,
       ...(config || {}),
     };
   }
@@ -216,6 +235,8 @@ class GrainfatherBrewSessionCard extends LitElement {
       show_status_dates: true,
       show_fermentation_steps: true,
       show_batch_variant_name: true,
+      show_recipe_metrics: true,
+      show_recipe_ingredients: true,
     };
   }
 
@@ -272,6 +293,20 @@ class GrainfatherBrewSessionCard extends LitElement {
             boolean: {},
           },
         },
+        {
+          name: 'show_recipe_metrics',
+          default: true,
+          selector: {
+            boolean: {},
+          },
+        },
+        {
+          name: 'show_recipe_ingredients',
+          default: true,
+          selector: {
+            boolean: {},
+          },
+        },
       ],
       assertConfig: (config) => {
         if (config.entity !== undefined && typeof config.entity !== 'string') {
@@ -297,6 +332,12 @@ class GrainfatherBrewSessionCard extends LitElement {
         if (schema.name === 'show_batch_variant_name') {
           return 'Show batch variant name';
         }
+        if (schema.name === 'show_recipe_metrics') {
+          return 'Show recipe metrics';
+        }
+        if (schema.name === 'show_recipe_ingredients') {
+          return 'Show recipe ingredients';
+        }
         return undefined;
       },
       computeHelper: (schema) => {
@@ -317,6 +358,12 @@ class GrainfatherBrewSessionCard extends LitElement {
         }
         if (schema.name === 'show_batch_variant_name') {
           return 'Display the Batch Variant stat tile.';
+        }
+        if (schema.name === 'show_recipe_metrics') {
+          return 'Display recipe metrics (IBU, color, calories, batch size, boil time) and extra brew-session fields.';
+        }
+        if (schema.name === 'show_recipe_ingredients') {
+          return 'Display recipe ingredients (fermentables, hops, yeasts, mash steps).';
         }
         return undefined;
       },
@@ -342,13 +389,20 @@ class GrainfatherBrewSessionCard extends LitElement {
     const ids = [entityId];
     if (entityId.endsWith('_batch_number')) {
       const base = entityId.slice(0, -'_batch_number'.length);
-      for (const suffix of ['abv', 'original_gravity', 'final_gravity', 'style', 'batch_variant_name']) {
+      for (const suffix of [
+        'abv', 'original_gravity', 'final_gravity', 'style', 'batch_variant_name',
+        'target_abv', 'ibu', 'color_srm', 'calories', 'batch_size', 'boil_time',
+        'pre_boil_gravity', 'conditioning_temperature', 'conditioning_duration',
+        'ferment_volume', 'priming_sugar',
+      ]) {
         const relatedId = `${base}_${suffix}`;
         if (this.hass.states[relatedId]) {
           ids.push(relatedId);
         }
       }
     }
+    const recipe = this._recipeEntity();
+    if (recipe) ids.push(recipe.entity_id);
 
     this.hass.callService('homeassistant', 'update_entity', {
       entity_id: ids,
@@ -371,6 +425,30 @@ class GrainfatherBrewSessionCard extends LitElement {
       return fallback;
     }
     return entity.state;
+  }
+
+  _recipeEntity() {
+    const entities = this.hass.entities;
+    const deviceId = entities?.[this._config.entity]?.device_id;
+    if (deviceId) {
+      for (const [id, entry] of Object.entries(entities)) {
+        if (entry.device_id === deviceId) {
+          const state = this.hass.states[id];
+          if (state?.attributes.grainfather_entity_type === 'recipe') return state;
+        }
+      }
+    }
+    return this._related('recipe_info') || this._related('recipe');
+  }
+
+  _metricValue(suffix, unit, precision) {
+    const raw = this._stateValue(suffix, '—');
+    if (raw === '—') {
+      return null;
+    }
+    const number = Number(raw);
+    const value = precision != null && Number.isFinite(number) ? number.toFixed(precision) : raw;
+    return unit ? `${value} ${unit}` : String(value);
   }
 
   render() {
@@ -414,6 +492,8 @@ class GrainfatherBrewSessionCard extends LitElement {
     const showStatusDates = this._config?.show_status_dates !== false;
     const showFermentationSteps = this._config?.show_fermentation_steps !== false;
     const showBatchVariantName = this._config?.show_batch_variant_name !== false;
+    const showRecipeMetrics = this._config?.show_recipe_metrics !== false;
+    const showRecipeIngredients = this._config?.show_recipe_ingredients !== false;
     const densityUnit = _resolveDensityUnit(this._config?.density_unit, attrs);
 
     const abvRaw = this._stateValue('abv');
@@ -422,6 +502,29 @@ class GrainfatherBrewSessionCard extends LitElement {
     const fg = _formatGravityFromSg(this._stateValue('final_gravity'), densityUnit, true);
     const style = this._stateValue('style');
     const statusColor = STATUS_COLORS[status] || '#9e9e9e';
+
+    const preBoilGravity = _formatGravityFromSg(this._stateValue('pre_boil_gravity'), densityUnit, true);
+    const recipeMetrics = [
+      ['Target ABV', this._metricValue('target_abv', '%vol', 1)],
+      ['IBU', this._metricValue('ibu', 'IBU', 0)],
+      ['Color', this._metricValue('color_srm', 'SRM')],
+      ['Calories', this._metricValue('calories', 'kcal')],
+      ['Batch size', this._metricValue('batch_size', 'L')],
+      ['Boil time', this._metricValue('boil_time', 'min')],
+      ['Pre-boil', preBoilGravity !== '—' ? preBoilGravity : null],
+      ['Cond. temp', this._metricValue('conditioning_temperature', '°C')],
+      ['Cond. days', this._metricValue('conditioning_duration', 'd')],
+      ['Ferment vol', this._metricValue('ferment_volume', 'L')],
+      ['Priming sugar', this._metricValue('priming_sugar', 'g')],
+    ].filter(([, value]) => value != null);
+
+    const recipeAttrs = showRecipeIngredients ? this._recipeEntity()?.attributes || {} : {};
+    const ingredientGroups = [
+      ['Fermentables', recipeAttrs.fermentables, true],
+      ['Hops', recipeAttrs.hops],
+      ['Yeasts', recipeAttrs.yeasts],
+      ['Mash steps', recipeAttrs.mash_steps],
+    ].filter(([, list]) => Array.isArray(list) && list.length > 0);
 
     return html`
       <ha-card>
@@ -502,12 +605,49 @@ class GrainfatherBrewSessionCard extends LitElement {
             ? html`
                 <hr class="divider" />
                 <div class="section-title">Fermentation steps</div>
-                ${steps.map((step, index) => html`
-                  <div class=${`step-row ${isFermenting && index === currentStepIndex ? 'current' : ''}`}>
-                    <span class="step-name">${step.name || `Step ${index + 1}`}</span>
-                    <span class="step-meta">
-                      ${_stepMeta(step)}
-                    </span>
+                <div>
+                  ${steps.map((step, index) => html`
+                    <div class=${`step-row ${isFermenting && index === currentStepIndex ? 'current' : ''}`}>
+                      <span class="step-name">${step.name || `Step ${index + 1}`}</span>
+                      <span class="step-meta">
+                        ${_stepMeta(step)}
+                      </span>
+                    </div>
+                  `)}
+                </div>
+              `
+            : nothing}
+
+          ${renderFermentationGraphs(this.hass, entity, densityUnit)}
+
+          ${showRecipeMetrics && recipeMetrics.length > 0
+            ? html`
+                <hr class="divider" />
+                <div class="section-title">Recipe metrics</div>
+                <div class="stats">
+                  ${recipeMetrics.map(([label, value]) => html`
+                    <div class="stat">
+                      <div class="stat-label">${label}</div>
+                      <div class="stat-value small">${value}</div>
+                    </div>
+                  `)}
+                </div>
+              `
+            : nothing}
+
+          ${showRecipeIngredients && ingredientGroups.length > 0
+            ? html`
+                <hr class="divider" />
+                <div class="section-title">Recipe ingredients</div>
+                ${ingredientGroups.map(([label, list, useSmallUnits]) => html`
+                  <div class="ingredient-group">
+                    <div class="section-title">${label}</div>
+                    ${list.map((item) => html`
+                      <div class="ingredient-item">
+                        <span class="ingredient-name">${_ingredientName(item)}</span>
+                        <span class="ingredient-detail">${_ingredientDetail(item, useSmallUnits)}</span>
+                      </div>
+                    `)}
                   </div>
                 `)}
               `
@@ -549,12 +689,12 @@ function _formatGravityFromSg(value, unit = 'sg', includeUnit = false) {
 
   const normalizedUnit = _normalizeDensityUnit(unit);
   if (normalizedUnit === 'plato') {
-    const formatted = _convertSgToPlato(sg).toFixed(1);
+    const formatted = sgToPlato(sg).toFixed(1);
     return includeUnit ? `${formatted} °P` : formatted;
   }
 
   if (normalizedUnit === 'brix') {
-    const formatted = _convertSgToBrix(sg).toFixed(1);
+    const formatted = sgToBrix(sg).toFixed(1);
     return includeUnit ? `${formatted} °Bx` : formatted;
   }
 
@@ -580,12 +720,32 @@ function _resolveDensityUnit(configuredUnit, attrs) {
   return _normalizeDensityUnit(fromIntegration);
 }
 
-function _convertSgToPlato(sg) {
-  return -616.868 + (1111.14 * sg) - (630.272 * sg * sg) + (135.997 * sg * sg * sg);
+function _ingredientName(item) {
+  if (item == null) return '—';
+  if (typeof item === 'string') return item;
+  return item.name || item.title || item.ingredient || item.type || '—';
 }
 
-function _convertSgToBrix(sg) {
-  return (((182.4601 * sg) - 775.6821) * sg + 1262.7794) * sg - 669.5622;
+function _ingredientDetail(item, useSmallUnits) {
+  if (item == null || typeof item !== 'object') return '';
+  const parts = [];
+  const { amount, unit } = item;
+  if (amount != null && amount !== '') {
+    const metric = unit === 'kg';
+    if (useSmallUnits && (metric || unit === 'lb') && amount > 0 && amount < 1) {
+      const converted = Number((amount * (metric ? 1000 : 16)).toPrecision(15));
+      parts.push(`${converted} ${metric ? 'g' : 'oz'}`);
+    } else {
+      parts.push(unit ? `${amount} ${unit}` : String(amount));
+    }
+  }
+  if (item.temperature != null && item.temperature !== '') {
+    parts.push(`${item.temperature} °C`);
+  }
+  if (item.time != null && item.time !== '') {
+    parts.push(`${item.time} min`);
+  }
+  return parts.join(' · ');
 }
 
 function _stepMeta(step) {

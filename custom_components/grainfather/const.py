@@ -18,14 +18,21 @@ CONF_DELTA_TEMPERATURE = "delta_temperature"
 CONF_IS_RAMP_STEP = "is_ramp_step"
 CONF_FINISH_TEMPERATURE = "finish_temperature"
 CONF_SCAN_INTERVAL = "scan_interval"
+CONF_ACTIVE_SCAN_INTERVAL = "active_scan_interval"
 CONF_INCLUDE_COMPLETED_SESSIONS = "include_completed_sessions"
 CONF_DEFAULT_DENSITY_UNIT = "default_density_unit"
 
 DEFAULT_SCAN_INTERVAL = 300  # seconds
+DEFAULT_ACTIVE_SCAN_INTERVAL = 60  # seconds
 DEFAULT_INCLUDE_COMPLETED_SESSIONS = False
 DEFAULT_DENSITY_UNIT = "sg"
 MIN_SCAN_INTERVAL = 60
 MAX_SCAN_INTERVAL = 3600
+
+# Brew session statuses that indicate an active brew, used to poll faster.
+ACTIVE_BREW_SESSION_STATUSES = (10, 20)  # brewing, fermenting
+# How long to keep polling at the active interval after a user action.
+POLL_BOOST_SECONDS = 120
 
 BREW_SESSION_STATUS_COMPLETED = 40
 
@@ -40,19 +47,19 @@ SERVICE_ADJUST_CURRENT_STEP_DURATION = "adjust_current_step_duration"
 SERVICE_ADVANCE_TO_NEXT_FERMENTATION_STEP = "advance_to_next_fermentation_step"
 
 BREW_SESSION_STATUS_MAP = {
-	"planning": 5,
-	"brewing": 10,
-	"fermenting": 20,
-	"conditioning": 30,
-	"serving": 35,
-    "completed": BREW_SESSION_STATUS_COMPLETED
+    "planning": 5,
+    "brewing": 10,
+    "fermenting": 20,
+    "conditioning": 30,
+    "serving": 35,
+    "completed": BREW_SESSION_STATUS_COMPLETED,
 }
 
 BREW_SESSION_STATUS_NAME_BY_CODE = {
-	5: "planning",
-	10: "brewing",
-	20: "fermenting",
-	30: "conditioning",
+    5: "planning",
+    10: "brewing",
+    20: "fermenting",
+    30: "conditioning",
     35: "serving",
     BREW_SESSION_STATUS_COMPLETED: "completed",
 }

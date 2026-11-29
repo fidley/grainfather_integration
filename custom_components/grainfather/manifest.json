@@ -1,14 +1,15 @@
 {
   "domain": "grainfather",
   "name": "Grainfather",
+  "categories": ["appliances_cleaning.cooking"],
   "codeowners": ["@fidley"],
   "config_flow": true,
-  "dependencies": ["frontend", "http"],
+  "dependencies": ["frontend", "http", "recorder"],
   "documentation": "https://github.com/fidley/grainfather_integration#readme",
   "integration_type": "hub",
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/fidley/grainfather_integration/issues",
   "loggers": ["custom_components.grainfather"],
   "requirements": [],
-  "version": "0.1.4"
+  "version": "0.1.9"
 }

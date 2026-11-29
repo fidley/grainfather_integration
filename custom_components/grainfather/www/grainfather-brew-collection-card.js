@@ -1,4 +1,5 @@
 import { LitElement, css, html, nothing } from 'https://unpkg.com/lit@3.3.3/index.js?module';
+import { densityUnitOptions, ensureTranslations, statusLabel, t, tEditor } from './grainfather-i18n.js';
 
 const DEFAULT_STATUSES = ['fermenting', 'conditioning', 'serving', 'brewing', 'planning', 'completed'];
 
@@ -124,7 +125,6 @@ class GrainfatherBrewCollectionCard extends LitElement {
 
   setConfig(config) {
     this._config = {
-      title: 'Brew Sessions',
       statuses: DEFAULT_STATUSES,
       card_type: 'brew-session-detailed',
       density_unit: 'default',
@@ -189,7 +189,6 @@ class GrainfatherBrewCollectionCard extends LitElement {
   static getStubConfig(hass) {
     const statuses = ['fermenting', 'conditioning', 'serving', 'brewing', 'planning', 'completed'];
     return {
-      title: 'Brew Sessions',
       card_type: 'brew-session-detailed',
       statuses: statuses,
       density_unit: 'default',
@@ -207,12 +206,13 @@ class GrainfatherBrewCollectionCard extends LitElement {
   }
 
   static getConfigForm() {
+    ensureTranslations(_resolveHass());
     const statuses = ['fermenting', 'conditioning', 'serving', 'brewing', 'planning', 'completed'];
+    const option = (value, key) => ({ value, label: tEditor(key) ?? value });
     return {
       schema: [
         {
           name: 'title',
-          default: 'Brew Sessions',
           selector: {
             text: {},
           },
@@ -224,8 +224,8 @@ class GrainfatherBrewCollectionCard extends LitElement {
             select: {
               mode: 'dropdown',
               options: [
-                { value: 'brew-session-detailed', label: 'Brew Session Detailed' },
-                { value: 'brew-session-compact', label: 'Brew Session Compact' },
+                option('brew-session-detailed', 'card_collection.card_type_detailed'),
+                option('brew-session-compact', 'card_collection.card_type_compact'),
               ],
             },
           },
@@ -236,12 +236,7 @@ class GrainfatherBrewCollectionCard extends LitElement {
           selector: {
             select: {
               mode: 'dropdown',
-              options: [
-                { value: 'default', label: 'Integration default' },
-                { value: 'sg', label: 'SG' },
-                { value: 'plato', label: 'Plato' },
-                { value: 'brix', label: 'Brix' },
-              ],
+              options: densityUnitOptions(),
             },
           },
         },
@@ -252,7 +247,7 @@ class GrainfatherBrewCollectionCard extends LitElement {
             select: {
               mode: 'dropdown',
               multiple: true,
-              options: statuses.map((s) => ({ value: s, label: s.charAt(0).toUpperCase() + s.slice(1) })),
+              options: statuses.map((s) => ({ value: s, label: statusLabel(null, s) })),
             },
           },
         },
@@ -308,9 +303,9 @@ class GrainfatherBrewCollectionCard extends LitElement {
             select: {
               mode: 'dropdown',
               options: [
-                { value: 'batch_number', label: 'Batch number' },
-                { value: 'session_name', label: 'Session name' },
-                { value: 'status', label: 'Status' },
+                option('batch_number', 'card_collection.sort_batch_number'),
+                option('session_name', 'card_collection.sort_session_name'),
+                option('status', 'card_collection.sort_status'),
               ],
             },
           },
@@ -322,8 +317,8 @@ class GrainfatherBrewCollectionCard extends LitElement {
             select: {
               mode: 'dropdown',
               options: [
-                { value: 'asc', label: 'Ascending' },
-                { value: 'desc', label: 'Descending' },
+                option('asc', 'card_collection.sort_asc'),
+                option('desc', 'card_collection.sort_desc'),
               ],
             },
           },
@@ -354,41 +349,41 @@ class GrainfatherBrewCollectionCard extends LitElement {
       ],
       computeLabel: (schema) => {
         const labels = {
-          title: 'Title',
-          card_type: 'Card type to display',
-          density_unit: 'Density unit',
-          statuses: 'Filter by statuses',
-          show_status_dates: 'Show status dates',
-          show_fermentation_steps: 'Show fermentation steps',
-          show_batch_variant_name: 'Show batch variant',
-          cards_per_row: 'Cards per row (0 = auto)',
-          card_min_width: 'Card minimum width (px)',
-          sort_by: 'Sort cards by',
-          sort_direction: 'Sort direction',
-          hidden_batch_numbers: 'Hide batch numbers (one per line)',
-          deduplicate: 'Deduplicate by batch_number + name',
-          group_by_status: 'Group by status',
+          title: 'card_collection.title',
+          card_type: 'card_collection.card_type',
+          density_unit: 'card_common.density_unit',
+          statuses: 'card_collection.statuses',
+          show_status_dates: 'card_collection.show_status_dates',
+          show_fermentation_steps: 'card_common.show_fermentation_steps',
+          show_batch_variant_name: 'card_collection.show_batch_variant_name',
+          cards_per_row: 'card_collection.cards_per_row',
+          card_min_width: 'card_collection.card_min_width',
+          sort_by: 'card_collection.sort_by',
+          sort_direction: 'card_collection.sort_direction',
+          hidden_batch_numbers: 'card_collection.hidden_batch_numbers',
+          deduplicate: 'card_collection.deduplicate',
+          group_by_status: 'card_collection.group_by_status',
         };
-        return labels[schema.name] || undefined;
+        return labels[schema.name] ? tEditor(labels[schema.name]) : undefined;
       },
       computeHelper: (schema) => {
         const helpers = {
-          title: 'Display name for this collection',
-          card_type: 'Choose which card layout to use for each session',
-          density_unit: 'Display gravity values on rendered cards as Integration default, SG, Plato, or Brix.',
-          statuses: 'Show only sessions with these statuses',
-          show_status_dates: 'Enable or hide condition and fermentation start dates on each rendered card.',
-          show_fermentation_steps: 'Enable or hide the fermentation steps section on each rendered card.',
-          show_batch_variant_name: 'Enable or hide the batch variant row on each rendered card.',
-          cards_per_row: 'Set fixed number of cards in each row. Use 0 to auto-fit based on card width.',
-          card_min_width: 'Used when cards per row is 0. Sets the minimum width of each card before wrapping.',
-          sort_by: 'Choose how cards are sorted within the list or inside each status group.',
-          sort_direction: 'Choose ascending or descending order for the selected sort field.',
-          hidden_batch_numbers: 'Enter batch numbers to hide (e.g., 272, 273) - one per line. Automatically discovers all Grainfather sessions.',
-          deduplicate: 'If enabled, show only one card per unique batch_number + session name',
-          group_by_status: 'If enabled, sessions will be grouped by status; otherwise all shown together',
+          title: 'card_collection.title_helper',
+          card_type: 'card_collection.card_type_helper',
+          density_unit: 'card_collection.density_unit_helper',
+          statuses: 'card_collection.statuses_helper',
+          show_status_dates: 'card_collection.show_status_dates_helper',
+          show_fermentation_steps: 'card_collection.show_fermentation_steps_helper',
+          show_batch_variant_name: 'card_collection.show_batch_variant_name_helper',
+          cards_per_row: 'card_collection.cards_per_row_helper',
+          card_min_width: 'card_collection.card_min_width_helper',
+          sort_by: 'card_collection.sort_by_helper',
+          sort_direction: 'card_collection.sort_direction_helper',
+          hidden_batch_numbers: 'card_collection.hidden_batch_numbers_helper',
+          deduplicate: 'card_collection.deduplicate_helper',
+          group_by_status: 'card_collection.group_by_status_helper',
         };
-        return helpers[schema.name] || undefined;
+        return helpers[schema.name] ? tEditor(helpers[schema.name]) : undefined;
       },
     };
   }
@@ -481,7 +476,7 @@ class GrainfatherBrewCollectionCard extends LitElement {
         return;
       }
 
-      const sessionName = entity.attributes?.session_name || entity.attributes?.recipe_name || 'Unnamed';
+      const sessionName = entity.attributes?.session_name || entity.attributes?.recipe_name || t(this.hass, 'card_collection.unnamed');
 
       sessions.push({
         entityId,
@@ -568,13 +563,16 @@ class GrainfatherBrewCollectionCard extends LitElement {
     if (!this.hass) {
       return nothing;
     }
+    if (!ensureTranslations(this.hass, () => this.requestUpdate())) {
+      return nothing;
+    }
 
     const sessions = this._collectSessions();
 
     if (sessions.length === 0) {
       return html`
         <ha-card>
-          <div class="empty-state">No brew sessions found with the selected statuses.</div>
+          <div class="empty-state">${t(this.hass, 'card_collection.empty')}</div>
         </ha-card>
       `;
     }
@@ -585,8 +583,8 @@ class GrainfatherBrewCollectionCard extends LitElement {
       <ha-card>
         <div class="container">
           <div class="title-bar">
-            <h2 class="title">${this._config.title}</h2>
-            <div class="subtitle">${sessions.length} session${sessions.length !== 1 ? 's' : ''}</div>
+            <h2 class="title">${this._config.title || t(this.hass, 'card_collection.default_title')}</h2>
+            <div class="subtitle">${t(this.hass, 'card_collection.session_count', { count: sessions.length })}</div>
           </div>
 
           ${shouldGroup
@@ -594,7 +592,7 @@ class GrainfatherBrewCollectionCard extends LitElement {
                 ${Array.from(this._groupByStatus(sessions).entries()).map(
                   ([status, statusSessions]) => html`
                     <div class="status-group">
-                      <div class="status-group-header">${status}</div>
+                      <div class="status-group-header">${statusLabel(this.hass, status)}</div>
                       <div class="cards-grid" style=${this._cardsGridStyle()}>
                         ${statusSessions.map((session) => this._renderCardForSession(session))}
                       </div>

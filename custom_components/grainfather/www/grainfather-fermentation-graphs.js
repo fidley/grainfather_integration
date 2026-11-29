@@ -1,4 +1,5 @@
 import { LitElement, css, html, nothing, svg } from 'https://unpkg.com/lit@3.3.3/index.js?module';
+import { ensureTranslations, t } from './grainfather-i18n.js';
 
 export function sgToPlato(sg) {
   return -616.868 + 1111.14 * sg - 630.272 * sg * sg + 135.997 * sg * sg * sg;
@@ -79,8 +80,8 @@ class GrainfatherFermentationGraphs extends LitElement {
       ({ mean }) => mean != null && mean !== '' && Number.isFinite(Number(mean)),
     );
     if (!values.length) {
-      const message = this._result === undefined ? 'Loading history…'
-        : this._result === null ? 'History unavailable' : 'No history yet';
+      const message = t(this.hass, this._result === undefined ? 'card_graphs.loading'
+        : this._result === null ? 'card_graphs.unavailable' : 'card_graphs.no_history');
       return html`<div class="graph-panel"><div class="graph-title">${title}</div><div class="graph-empty">${message}</div></div>`;
     }
     const numbers = values.map((row) => convert(Number(row.mean)));
@@ -99,12 +100,14 @@ class GrainfatherFermentationGraphs extends LitElement {
   }
 
   render() {
-    const temperature = this._renderGraph('Temperature', this.temperatureId, '#d9c44a', '°C');
+    if (!ensureTranslations(this.hass, () => this.requestUpdate())) return nothing;
+    const gravityTitle = t(this.hass, 'card_graphs.gravity');
+    const temperature = this._renderGraph(t(this.hass, 'card_graphs.temperature'), this.temperatureId, '#d9c44a', '°C');
     const gravity = this.densityUnit === 'plato'
-      ? this._renderGraph('Gravity', this.gravityId, '#7ec8e3', '°P', 1, sgToPlato)
+      ? this._renderGraph(gravityTitle, this.gravityId, '#7ec8e3', '°P', 1, sgToPlato)
       : this.densityUnit === 'brix'
-        ? this._renderGraph('Gravity', this.gravityId, '#7ec8e3', '°Bx', 1, sgToBrix)
-        : this._renderGraph('Gravity', this.gravityId, '#7ec8e3', 'SG', 4);
+        ? this._renderGraph(gravityTitle, this.gravityId, '#7ec8e3', '°Bx', 1, sgToBrix)
+        : this._renderGraph(gravityTitle, this.gravityId, '#7ec8e3', 'SG', 4);
     return html`${temperature}${gravity}`;
   }
 }

@@ -1026,13 +1026,16 @@ class GrainfatherFermDeviceActiveChargeSensor(
     @property
     def _session(self) -> GrainfatherBrewSession | None:
         device = self._device
-        if device is None or device.linked_brew_session_id is None:
+        if device is None:
+            return None
+        linked_session_id = _resolved_linked_session_id(device, self.coordinator.data)
+        if linked_session_id is None:
             return None
         return next(
             (
                 session
                 for session in self.coordinator.data.brew_sessions
-                if str(session.batch_id) == str(device.linked_brew_session_id)
+                if str(session.batch_id) == str(linked_session_id)
                 and session.status == 20
             ),
             None,

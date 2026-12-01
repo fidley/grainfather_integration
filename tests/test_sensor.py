@@ -249,6 +249,16 @@ def test_controller_device_infers_session_and_sibling_gravity() -> None:
     assert _resolved_linked_session_id(pill, snapshot) == batch_id
     assert _gravity_fallback(controller, snapshot) == 1.010
 
+    # The card shows batch details only when Active Charge is set, so a
+    # controller linked through the session's device list must get it too.
+    coordinator = SimpleNamespace(data=snapshot, last_update_success=True)
+    active_charge = next(
+        entity
+        for entity in _entities(coordinator)
+        if entity.unique_id == "test-entry_fermdevice_30_active_charge"
+    )
+    assert active_charge.native_value == "Green Rapt Pill"
+
 
 def _esp_device(device_id: int, chip_id: str) -> GrainfatherFermentationDevice:
     device = _device(device_id, None, name="GF30", temperature=18.0)

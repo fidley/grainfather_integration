@@ -552,6 +552,10 @@ ingredient list.
   to English, unless you renamed them yourself.
 - Fermentation devices link to their brew session with `via_device_id` on
   newer Home Assistant versions, which no longer accept `via_device`.
+- The Fermentation Device card shows batch details (stage, steps, controls,
+  graphs) only when the device's *Active Charge* sensor has a value. Devices
+  with no fermenting batch show "No active session". *Active Charge* now also
+  covers controllers that are linked only through the session's device list.
 
 ### 0.1.10
 

@@ -13,6 +13,20 @@ const HEAT_ARM_MS = 4000;
 
 const _t = (hass, key, values) => t(hass, `g40_card.${key}`, values);
 
+// Pending ▲/▼ values per device, kept outside the element: dashboards may
+// re-create the card on state changes, which would otherwise drop them and
+// cancel the delayed send.
+const PENDING = new Map();
+
+function _pendingFor(device) {
+  let state = PENDING.get(device);
+  if (!state) {
+    state = { target: null, power: null, until: 0, sendTimer: null, card: null };
+    PENDING.set(device, state);
+  }
+  return state;
+}
+
 // Every part except the controller panel can be hidden in the card editor.
 const SECTIONS = ['header', 'controls', 'session', 'settings', 'alerts', 'about'];
 const DEFAULT_SECTIONS = Object.fromEntries(SECTIONS.map((name) => [`show_${name}`, true]));
@@ -53,8 +67,6 @@ class GrainfatherG40Card extends LitElement {
   static properties = {
     hass: { attribute: false },
     _config: { state: true },
-    _pendingTarget: { state: true },
-    _pendingPower: { state: true },
     _heatArmed: { state: true },
     _timerMinutes: { state: true },
     _error: { state: true },
@@ -63,14 +75,10 @@ class GrainfatherG40Card extends LitElement {
 
   constructor() {
     super();
-    this._pendingTarget = null;
-    this._pendingPower = null;
-    this._pendingUntil = 0;
     this._heatArmed = false;
     this._timerMinutes = 60;
     this._error = null;
     this._now = Date.now();
-    this._sendTimer = null;
     this._clockTimer = null;
     this._armTimer = null;
   }
@@ -115,7 +123,6 @@ class GrainfatherG40Card extends LitElement {
   disconnectedCallback() {
     super.disconnectedCallback();
     clearInterval(this._clockTimer);
-    clearTimeout(this._sendTimer);
     clearTimeout(this._armTimer);
     this._clockTimer = null;
   }
@@ -143,10 +150,17 @@ class GrainfatherG40Card extends LitElement {
     try {
       await this.hass.callService('grainfather', 'g40_command', data);
     } catch (err) {
-      this._pendingTarget = null;
-      this._pendingPower = null;
+      if (action === 'set_power' || action === 'set_target_temperature') {
+        const pending = this._pending();
+        pending.target = null;
+        pending.power = null;
+      }
       this._error = _t(this.hass, 'command_failed', { error: err?.message || err });
     }
+  }
+
+  _pending() {
+    return _pendingFor(this._config?.device);
   }
 
   async _toggle(entityId, on) {
@@ -160,28 +174,32 @@ class GrainfatherG40Card extends LitElement {
 
   // Group rapid arrow presses into one command, like the fermentation card.
   _nudge(direction) {
-    this._pendingUntil = Infinity;
+    const pending = this._pending();
+    pending.until = Infinity;
     if (this._mode === 'power') {
-      const base = this._pendingPower ?? this._power ?? 0;
-      this._pendingPower = Math.max(0, Math.min(100, base + direction * POWER_STEP));
+      const base = pending.power ?? this._power ?? 0;
+      pending.power = Math.max(0, Math.min(100, base + direction * POWER_STEP));
     } else {
-      const base = this._pendingTarget ?? this._target ?? 0;
-      this._pendingTarget = Math.max(0, Math.min(105, base + direction * TARGET_STEP));
+      const base = pending.target ?? this._target ?? 0;
+      pending.target = Math.max(0, Math.min(105, base + direction * TARGET_STEP));
     }
-    clearTimeout(this._sendTimer);
-    this._sendTimer = setTimeout(() => this._flushNudge(), SEND_DELAY_MS);
+    clearTimeout(pending.sendTimer);
+    // The newest card instance for this device sends the command.
+    pending.sendTimer = setTimeout(() => (pending.card || this)._flushNudge(), SEND_DELAY_MS);
+    this.requestUpdate();
   }
 
   async _flushNudge() {
-    const power = this._pendingPower;
-    const target = this._pendingTarget;
+    const pending = this._pending();
+    pending.sendTimer = null;
     // Keep showing the new value until the controller reports it or the hold expires.
-    this._pendingUntil = Date.now() + PENDING_HOLD_MS;
+    pending.until = Date.now() + PENDING_HOLD_MS;
     if (this._mode === 'power') {
-      if (power !== null) await this._call('set_power', power);
-    } else if (target !== null) {
-      await this._call('set_target_temperature', target);
+      if (pending.power !== null) await this._call('set_power', pending.power);
+    } else if (pending.target !== null) {
+      await this._call('set_target_temperature', pending.target);
     }
+    this.requestUpdate();
   }
 
   _pressHeat() {
@@ -261,15 +279,17 @@ class GrainfatherG40Card extends LitElement {
     // After a command the controller keeps reporting the old value for a few
     // events, sometimes alternating with the new one. Keep showing the sent
     // value until the hold expires; once it is reported, shorten the hold.
-    const pending = this._mode === 'power' ? this._pendingPower : this._pendingTarget;
+    const pendingState = this._pending();
+    pendingState.card = this;
+    const pending = this._mode === 'power' ? pendingState.power : pendingState.target;
     const reported = this._mode === 'power' ? this._power : this._target;
     const nowMs = Date.now();
-    if (pending !== null && pending === reported && this._pendingUntil !== Infinity) {
-      this._pendingUntil = Math.min(this._pendingUntil, nowMs + MATCH_HOLD_MS);
+    if (pending !== null && pending === reported && pendingState.until !== Infinity) {
+      pendingState.until = Math.min(pendingState.until, nowMs + MATCH_HOLD_MS);
     }
-    if (nowMs > this._pendingUntil) {
-      this._pendingTarget = null;
-      this._pendingPower = null;
+    if (nowMs > pendingState.until) {
+      pendingState.target = null;
+      pendingState.power = null;
     }
 
     const connected = status.state === 'subscribed';
@@ -284,8 +304,8 @@ class GrainfatherG40Card extends LitElement {
     const stage = session.sS && session.sS !== '--' ? String(session.sS) : null;
 
     const shownTarget = this._mode === 'power'
-      ? `${this._pendingPower ?? this._power ?? '--'}`
-      : _fmt(this._pendingTarget ?? this._target);
+      ? `${pendingState.power ?? this._power ?? '--'}`
+      : _fmt(pendingState.target ?? this._target);
 
     return html`
       <ha-card>
@@ -578,6 +598,7 @@ class GrainfatherG40Card extends LitElement {
 
 if (!customElements.get('grainfather-g40-card')) {
   customElements.define('grainfather-g40-card', GrainfatherG40Card);
+  console.info('%c grainfather-g40-card %c pending-store ', 'background:#ff7043;color:#fff', '');
 }
 
 window.customCards = window.customCards || [];

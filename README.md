@@ -20,6 +20,17 @@ If you find this integration useful, you can support its development:
 - Change brew session status and fermentation steps with service actions.
 - Use button and select helpers for common brew session actions.
 - Use local integration branding on Home Assistant `2026.3+`.
+- **Experimental:** live GF30 fermentation controller telemetry and target
+  temperature control over the Grainfather MQTT broker, with GF30 cards.
+- **Experimental:** live G40 brewing controller data and remote control over
+  MQTT, with a G40 card.
+
+> [!WARNING]
+> The GF30 and G40 MQTT features and their cards are **experimental**. They
+> use the undocumented MQTT protocol of the Grainfather app, decoded from live
+> captures. Topics, fields and commands may be incomplete, wrong, or change
+> without notice. Keep an eye on your equipment while you use them, and do not
+> rely on them for unattended brewing.
 
 ## Installation
 
@@ -177,6 +188,10 @@ otherwise they fall back to the REST history.
 
 ### GF30 Live Controller (ESP/MQTT)
 
+> [!NOTE]
+> **Experimental.** GF30 live telemetry and target temperature control use the
+> undocumented Grainfather MQTT protocol and may change or break without notice.
+
 If the Grainfather API reports an ESP chip ID for a fermentation device, the
 integration also connects to the Grainfather MQTT broker over TLS (port 8883)
 and subscribes to that controller's telemetry. It adds per-device entities:
@@ -196,6 +211,13 @@ for example `controller_transport`, `live_mqtt_connected`,
 REST polling keeps running, so the sensors still work when MQTT is unavailable.
 
 ### Brewing Equipment (G40) — experimental
+
+> [!NOTE]
+> **Experimental.** G40 MQTT support, decoded sensors, remote control and the
+> G40 card are based on observed messages only.
+> Field meanings and commands may be wrong or incomplete. Remote control sends
+> real commands to the controller (including heating), so only use it while
+> you can watch the equipment.
 
 The integration reads your brewing equipment profiles from `/api/2/equipment`
 and adds one **Brewing Equipment** device per profile, named after it:
@@ -266,6 +288,13 @@ A command is sent once; the G40 confirms it only in its next event, which can
 take a few minutes.
 
 ### G40 Card
+
+> [!NOTE]
+> **Experimental**, like the G40 MQTT support it uses. After **▲**/**▼** the
+> card shows the new value right away and holds it for up to 15 s while the
+> G40 catches up, because the controller can keep reporting the old value for
+> a few events. If the G40 does not take the value, the card falls back to the
+> reported one.
 
 `custom:grainfather-g40-card` shows the G40 like the Grainfather app: current
 and target temperature, timer countdown, heat bar, and the **PUMP**, **▲**,
@@ -535,6 +564,9 @@ density_unit: sg
 
 ### GF30 Control and Overview Cards
 
+> [!NOTE]
+> **Experimental**, like the GF30 live controller support they use.
+
 `grainfather-gf30-control-card.js` contains two cards, each with a visual editor:
 
 - `custom:grainfather-gf30-control-card` shows one GF30 controller: current
@@ -628,6 +660,9 @@ ingredient list.
   the same MQTT broker as the Grainfather app (`cloud_push`); this protocol is
   undocumented and may change. Older Particle-based controllers have no live
   telemetry.
+- GF30 and G40 MQTT support, including G40 remote control and the GF30 and G40
+  cards, is **experimental**. Only the Grainfather G40 profile gets G40 MQTT
+  entities. Other brewing systems, such as the G70, are not supported yet.
 
 ## Roadmap
 

@@ -7,6 +7,7 @@ import { ensureTranslations, t, tEditor } from './grainfather-i18n.js';
 const TARGET_STEP = 0.5;
 const POWER_STEP = 5;
 const SEND_DELAY_MS = 700;
+const PENDING_HOLD_MS = 10000;
 const HEAT_ARM_MS = 4000;
 
 const _t = (hass, key, values) => t(hass, `g40_card.${key}`, values);
@@ -157,7 +158,7 @@ class GrainfatherG40Card extends LitElement {
 
   // Group rapid arrow presses into one command, like the fermentation card.
   _nudge(direction) {
-    this._pendingEventAt = this._lastEventAt;
+    this._pendingUntil = Infinity;
     if (this._mode === 'power') {
       const base = this._pendingPower ?? this._power ?? 0;
       this._pendingPower = Math.max(0, Math.min(100, base + direction * POWER_STEP));
@@ -170,11 +171,14 @@ class GrainfatherG40Card extends LitElement {
   }
 
   async _flushNudge() {
-    if (this._pendingPower !== null) {
-      await this._call('set_power', this._pendingPower);
-    }
-    if (this._pendingTarget !== null) {
-      await this._call('set_target_temperature', this._pendingTarget);
+    const power = this._pendingPower;
+    const target = this._pendingTarget;
+    // Keep showing the new value until the controller reports it or the hold expires.
+    this._pendingUntil = Date.now() + PENDING_HOLD_MS;
+    if (this._mode === 'power') {
+      if (power !== null) await this._call('set_power', power);
+    } else if (target !== null) {
+      await this._call('set_target_temperature', target);
     }
   }
 
@@ -252,10 +256,14 @@ class GrainfatherG40Card extends LitElement {
     this._power = _num(data.cP);
     this._heating = _num(data.hS) === 1;
     const pumpOn = _num(data.pS) === 1;
-    // Drop the optimistic values once a newer event reports the real state.
-    this._lastEventAt = status.attributes.last_event_at || null;
-    if (this._lastEventAt !== this._pendingEventAt) {
+    // The controller emits events constantly, so only drop the optimistic values
+    // once it reports them, or the hold after sending has expired.
+    if (this._pendingTarget !== null
+      && (this._pendingTarget === this._target || this._now > this._pendingUntil)) {
       this._pendingTarget = null;
+    }
+    if (this._pendingPower !== null
+      && (this._pendingPower === this._power || this._now > this._pendingUntil)) {
       this._pendingPower = null;
     }
 

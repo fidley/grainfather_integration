@@ -9,3 +9,5 @@ dist/
 build/
 *.egg-info/
 Grainfather.postman_collection.json
+# Local MQTT captures (contain IP and MAC addresses)
+mqtt_commants_events.txt

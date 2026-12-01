@@ -680,7 +680,7 @@ brew session and device settings.
 
 ## Changelog
 
-### Unreleased
+### 0.1.11
 
 **GF30 live controller (ESP/MQTT)** — ported from the fork by
 [Jocke1970](https://github.com/Jocke1970/grainfather_integration)

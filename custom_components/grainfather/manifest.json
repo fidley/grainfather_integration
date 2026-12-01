@@ -7,9 +7,9 @@
   "dependencies": ["frontend", "http", "recorder"],
   "documentation": "https://github.com/fidley/grainfather_integration#readme",
   "integration_type": "hub",
-  "iot_class": "cloud_polling",
+  "iot_class": "cloud_push",
   "issue_tracker": "https://github.com/fidley/grainfather_integration/issues",
   "loggers": ["custom_components.grainfather"],
   "requirements": [],
-  "version": "0.1.10"
+  "version": "0.1.11"
 }

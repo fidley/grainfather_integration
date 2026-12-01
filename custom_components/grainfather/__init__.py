@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
@@ -17,12 +18,20 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .api import GrainfatherApiClient, brew_session_unique_fragment
+from .api import (
+    GrainfatherApiClient,
+    GrainfatherFermentationDevice,
+    brew_session_unique_fragment,
+)
 from .const import (
+    CONF_ACTION,
     CONF_BREW_SESSION_ID,
+    CONF_CONFIRM,
+    CONF_DEVICE_ID,
     CONF_DURATION_MINUTES,
     CONF_EMAIL,
     CONF_ENTRY_ID,
+    CONF_EQUIPMENT_ID,
     CONF_FERMENTATION_STEPS,
     CONF_FINISH_TEMPERATURE,
     CONF_IS_RAMP_STEP,
@@ -31,17 +40,23 @@ from .const import (
     CONF_STATUS,
     CONF_STEP_INDEX,
     CONF_TEMPERATURE,
+    CONF_VALUE,
     DOMAIN,
     SERVICE_ADJUST_CURRENT_STEP_DURATION,
     SERVICE_ADJUST_CURRENT_STEP_TEMPERATURE,
     SERVICE_ADVANCE_TO_NEXT_FERMENTATION_STEP,
     SERVICE_CLEAR_FERMENTATION_STEP_FINISH_TEMPERATURE,
+    SERVICE_G40_COMMAND,
     SERVICE_SET_BREW_SESSION_STATUS,
+    SERVICE_SET_CONTROLLER_TARGET_TEMPERATURE,
     SERVICE_SET_FERMENTATION_STEP_DURATION,
     SERVICE_SET_FERMENTATION_STEPS,
     normalize_brew_session_status,
 )
 from .coordinator import GrainfatherDataUpdateCoordinator
+from .entity_ids import async_migrate_localized_entity_ids
+from .esp_mqtt import GrainfatherEspMqttSubscriber
+from .g40 import G40_ACTIONS
 from .history_importer import GrainfatherHistoryImporter
 
 _CARD_DIRECTORY = Path(__file__).parent / "www"
@@ -51,14 +66,20 @@ _CARD_FILES = (
     "grainfather-on-tap-card.js",
     "grainfather-brew-collection-card.js",
     "grainfather-fermentation-device-card.js",
+    "grainfather-gf30-control-card.js",
+    "grainfather-g40-card.js",
 )
 _CARD_RESOURCES_KEY = f"{__name__}_card_registered"
+
+LOGGER = logging.getLogger(__name__)
 
 
 PLATFORMS: list[Platform] = [
     Platform.SENSOR,
+    Platform.BINARY_SENSOR,
     Platform.NUMBER,
     Platform.SELECT,
+    Platform.SWITCH,
 ]
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -145,6 +166,27 @@ ADVANCE_TO_NEXT_FERMENTATION_STEP_SCHEMA = vol.Schema(
     }
 )
 
+G40_COMMAND_SCHEMA = vol.Schema(
+    {
+        vol.Optional(CONF_ENTRY_ID): cv.string,
+        vol.Required(CONF_EQUIPMENT_ID): vol.Coerce(int),
+        vol.Required(CONF_ACTION): vol.In(G40_ACTIONS),
+        vol.Optional(CONF_VALUE): vol.Any(None, vol.Coerce(float), cv.string),
+    }
+)
+
+SET_CONTROLLER_TARGET_TEMPERATURE_SCHEMA = vol.Schema(
+    {
+        vol.Optional(CONF_ENTRY_ID): cv.string,
+        vol.Required(CONF_DEVICE_ID): vol.Coerce(int),
+        vol.Required(CONF_TEMPERATURE): vol.All(
+            vol.Coerce(float),
+            vol.Range(min=0.0, max=40.0),
+        ),
+        vol.Required(CONF_CONFIRM): cv.boolean,
+    }
+)
+
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     """Set up the Grainfather integration domain.
@@ -174,10 +216,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     await _async_prune_stale_registry_entries(hass, entry, coordinator)
 
+    # MQTT telemetry calls async_update_listeners frequently; only react to a
+    # new REST snapshot so pruning/history import do not run on every message.
+    last_rest_snapshot = coordinator.data
+
     def _async_handle_coordinator_update() -> None:
+        nonlocal last_rest_snapshot
+        if coordinator.data is last_rest_snapshot:
+            return
+        last_rest_snapshot = coordinator.data
         hass.async_create_task(
             _async_prune_stale_registry_entries(hass, entry, coordinator)
         )
+        hass.async_create_task(_async_reconcile_esp_mqtt_subscriber(coordinator))
         history_importer.async_import_recent_history(coordinator.data)
 
     entry.async_on_unload(
@@ -187,7 +238,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data[DOMAIN][entry.entry_id] = coordinator
     _async_register_services(hass)
     await _async_create_helpers(hass, entry)
+    await async_migrate_localized_entity_ids(hass, entry.entry_id)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+    await _async_reconcile_esp_mqtt_subscriber(coordinator)
 
     entry.async_create_background_task(
         hass,
@@ -200,6 +254,55 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 async def _async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
     await hass.config_entries.async_reload(entry.entry_id)
+
+
+async def _async_reconcile_esp_mqtt_subscriber(
+    coordinator: GrainfatherDataUpdateCoordinator,
+) -> None:
+    """Start or repair ESP MQTT telemetry after REST discovery changes.
+
+    The initial REST refresh may finish before an ESP chip ID is available, so
+    later refreshes must be able to start MQTT without a config-entry reload.
+    """
+    account = coordinator.data.account
+    # Keep the exact API casing: MQTT topics are case-sensitive.
+    chip_ids = tuple(
+        dict.fromkeys(
+            device.esp_chip_id.strip()
+            for device in coordinator.data.fermentation_devices
+            if device.esp_chip_id and device.esp_chip_id.strip()
+        )
+    )
+    subscriber = coordinator.esp_mqtt_subscriber
+    if not account or not account.user_id or not chip_ids:
+        if subscriber is not None:
+            await subscriber.async_stop()
+            coordinator.esp_mqtt_subscriber = None
+        return
+
+    if (
+        subscriber is not None
+        and subscriber.chip_ids == chip_ids
+        and subscriber.running
+    ):
+        return
+
+    if subscriber is not None:
+        await subscriber.async_stop()
+        coordinator.esp_mqtt_subscriber = None
+
+    try:
+        subscriber = GrainfatherEspMqttSubscriber(
+            user_id=account.user_id,
+            chip_ids=chip_ids,
+            runtime_store=coordinator.esp_runtime,
+            on_update=coordinator.async_update_listeners,
+        )
+    except ValueError as err:
+        LOGGER.warning("Grainfather ESP MQTT telemetry disabled: %s", err)
+        return
+    coordinator.esp_mqtt_subscriber = subscriber
+    subscriber.start()
 
 
 def _card_module_urls(paths: list[StaticPathConfig]) -> list[str]:
@@ -290,6 +393,17 @@ async def _async_prune_stale_registry_entries(
 ) -> None:
     await _async_remove_stale_session_entities(hass, entry, coordinator)
     await _async_remove_stale_fermentation_device_entities(hass, entry, coordinator)
+    if coordinator.data.brewing_equipment:
+        await _async_remove_stale_prefixed_entities(
+            hass,
+            entry,
+            f"{entry.entry_id}_equipment_",
+            {
+                str(profile.equipment_id)
+                for profile in coordinator.data.brewing_equipment
+                if profile.equipment_id is not None
+            },
+        )
     await _async_remove_orphan_grainfather_devices(hass, entry, coordinator)
 
 
@@ -299,14 +413,25 @@ async def _async_remove_stale_fermentation_device_entities(
     coordinator: GrainfatherDataUpdateCoordinator,
 ) -> None:
     """Remove fermentation-device entities not present in the current snapshot."""
-    entity_registry = er.async_get(hass)
-    active_device_ids = {
-        str(device.device_id)
-        for device in coordinator.data.fermentation_devices
-        if device.device_id is not None
-    }
-    prefix = f"{entry.entry_id}_fermdevice_"
+    await _async_remove_stale_prefixed_entities(
+        hass,
+        entry,
+        f"{entry.entry_id}_fermdevice_",
+        {
+            str(device.device_id)
+            for device in coordinator.data.fermentation_devices
+            if device.device_id is not None
+        },
+    )
 
+
+async def _async_remove_stale_prefixed_entities(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    prefix: str,
+    active_ids: set[str],
+) -> None:
+    entity_registry = er.async_get(hass)
     for entity_entry in er.async_entries_for_config_entry(
         entity_registry, entry.entry_id
     ):
@@ -315,8 +440,7 @@ async def _async_remove_stale_fermentation_device_entities(
             continue
 
         is_active = any(
-            unique_id.startswith(f"{prefix}{device_id}_")
-            for device_id in active_device_ids
+            unique_id.startswith(f"{prefix}{active_id}_") for active_id in active_ids
         )
         if not is_active:
             entity_registry.async_remove(entity_entry.entity_id)
@@ -341,6 +465,11 @@ async def _async_remove_orphan_grainfather_devices(
         for device in coordinator.data.fermentation_devices
         if device.device_id is not None
     )
+    active_device_identifiers.update(
+        f"equipment_{profile.equipment_id}"
+        for profile in coordinator.data.brewing_equipment
+        if profile.equipment_id is not None
+    )
 
     for device_entry in dr.async_entries_for_config_entry(
         device_registry, entry.entry_id
@@ -352,11 +481,24 @@ async def _async_remove_orphan_grainfather_devices(
         }
         if not grainfather_identifiers:
             continue
+        # An empty equipment list may be a transient API failure; keep them.
+        if not coordinator.data.brewing_equipment and any(
+            identifier.startswith("equipment_")
+            for identifier in grainfather_identifiers
+        ):
+            continue
         if grainfather_identifiers.isdisjoint(active_device_identifiers):
             device_registry.async_remove_device(device_entry.id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    coordinator = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+    if coordinator is not None and coordinator.esp_mqtt_subscriber is not None:
+        await coordinator.esp_mqtt_subscriber.async_stop()
+        coordinator.esp_mqtt_subscriber = None
+    if coordinator is not None:
+        await coordinator.async_stop_equipment_mqtt()
+
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
         hass.data[DOMAIN].pop(entry.entry_id, None)
@@ -367,6 +509,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 DOMAIN, SERVICE_ADVANCE_TO_NEXT_FERMENTATION_STEP
             )
             hass.services.async_remove(DOMAIN, SERVICE_SET_BREW_SESSION_STATUS)
+            hass.services.async_remove(
+                DOMAIN, SERVICE_SET_CONTROLLER_TARGET_TEMPERATURE
+            )
+            hass.services.async_remove(DOMAIN, SERVICE_G40_COMMAND)
             hass.services.async_remove(DOMAIN, SERVICE_SET_FERMENTATION_STEPS)
             hass.services.async_remove(DOMAIN, SERVICE_SET_FERMENTATION_STEP_DURATION)
             hass.services.async_remove(
@@ -376,6 +522,82 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 def _async_register_services(hass: HomeAssistant) -> None:
+    if not hass.services.has_service(DOMAIN, SERVICE_G40_COMMAND):
+
+        async def async_handle_g40_command(service_call) -> None:
+            equipment_id = int(service_call.data[CONF_EQUIPMENT_ID])
+            entry_id = service_call.data.get(CONF_ENTRY_ID)
+            candidates = (
+                [_get_coordinator(hass, entry_id)]
+                if entry_id
+                else list(hass.data.get(DOMAIN, {}).values())
+            )
+            owners = [
+                coordinator
+                for coordinator in candidates
+                if any(
+                    item.equipment_id == equipment_id
+                    for item in coordinator.data.brewing_equipment
+                )
+            ]
+            if not owners:
+                raise HomeAssistantError(f"Brewing equipment {equipment_id} not found")
+            if len(owners) > 1:
+                raise HomeAssistantError(
+                    f"Brewing equipment {equipment_id} is ambiguous; specify entry_id"
+                )
+            await owners[0].async_send_g40_command(
+                equipment_id,
+                service_call.data[CONF_ACTION],
+                service_call.data.get(CONF_VALUE),
+            )
+
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_G40_COMMAND,
+            async_handle_g40_command,
+            schema=G40_COMMAND_SCHEMA,
+        )
+
+    if not hass.services.has_service(DOMAIN, SERVICE_SET_CONTROLLER_TARGET_TEMPERATURE):
+
+        async def async_handle_set_controller_target_temperature(
+            service_call,
+        ) -> None:
+            if service_call.data.get(CONF_CONFIRM) is not True:
+                raise HomeAssistantError(
+                    "Controller target write requires confirm: true"
+                )
+
+            coordinator, device = _resolve_fermentation_device(
+                hass,
+                service_call.data.get(CONF_ENTRY_ID),
+                int(service_call.data[CONF_DEVICE_ID]),
+            )
+            if not device.esp_chip_id:
+                raise HomeAssistantError("Fermentation device has no ESP controller")
+
+            subscriber = coordinator.esp_mqtt_subscriber
+            if subscriber is None:
+                raise HomeAssistantError(
+                    "Grainfather ESP MQTT subscriber is not available"
+                )
+
+            try:
+                await subscriber.async_set_target_temperature(
+                    device.esp_chip_id,
+                    float(service_call.data[CONF_TEMPERATURE]),
+                )
+            except (ConnectionError, TimeoutError, ValueError) as err:
+                raise HomeAssistantError(str(err)) from err
+
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_SET_CONTROLLER_TARGET_TEMPERATURE,
+            async_handle_set_controller_target_temperature,
+            schema=SET_CONTROLLER_TARGET_TEMPERATURE_SCHEMA,
+        )
+
     if not hass.services.has_service(DOMAIN, SERVICE_ADJUST_CURRENT_STEP_TEMPERATURE):
 
         async def async_handle_adjust_current_step_temperature(service_call) -> None:
@@ -697,6 +919,34 @@ def _get_coordinator(
         return coordinator
 
     return next(iter(coordinators.values()))
+
+
+def _resolve_fermentation_device(
+    hass: HomeAssistant,
+    entry_id: str | None,
+    device_id: int,
+) -> tuple[GrainfatherDataUpdateCoordinator, GrainfatherFermentationDevice]:
+    """Find exactly one fermentation device; reject ambiguous account matches."""
+    if entry_id:
+        candidates = [_get_coordinator(hass, entry_id)]
+    else:
+        candidates = list(hass.data.get(DOMAIN, {}).values())
+        if not candidates:
+            raise HomeAssistantError("No Grainfather entries are loaded")
+
+    matches = [
+        (coordinator, device)
+        for coordinator in candidates
+        for device in coordinator.data.fermentation_devices
+        if device.device_id == device_id
+    ]
+    if not matches:
+        raise HomeAssistantError(f"Fermentation device {device_id} not found")
+    if len(matches) > 1:
+        raise HomeAssistantError(
+            f"Fermentation device {device_id} is ambiguous; specify entry_id"
+        )
+    return matches[0]
 
 
 def _resolve_batch_target(

@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import (
@@ -23,7 +25,11 @@ from .const import (
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     POLL_BOOST_SECONDS,
+    SYSTEM_EQUIPMENT_PROFILE_G40,
 )
+from .equipment_mqtt import GrainfatherRawMqttSubscriber
+from .esp_mqtt import GrainfatherEspMqttSubscriber
+from .esp_runtime import GrainfatherEspRuntimeStore
 from .polling import (
     _clamp_interval,
     compute_update_interval,
@@ -57,11 +63,80 @@ class GrainfatherDataUpdateCoordinator(DataUpdateCoordinator[GrainfatherSnapshot
         super().__init__(
             hass,
             logger=LOGGER,
+            config_entry=entry,
             name=DOMAIN,
             update_interval=timedelta(seconds=self._idle_interval),
         )
         self.api = api
         self.entry = entry
+        self.esp_runtime = GrainfatherEspRuntimeStore()
+        self.esp_mqtt_subscriber: GrainfatherEspMqttSubscriber | None = None
+        # On-demand MQTT for brewing equipment, keyed by chip ID.
+        self.equipment_mqtt: dict[str, GrainfatherRawMqttSubscriber] = {}
+        # Equipment IDs whose "Remote Control" switch is on.
+        self.g40_control_enabled: set[int] = set()
+
+    async def async_send_g40_command(
+        self, equipment_id: int, action: str, value: Any = None
+    ) -> str:
+        """Send one allowed action to a G40, if remote control is enabled."""
+        profile = next(
+            (
+                item
+                for item in self.data.brewing_equipment
+                if item.equipment_id == equipment_id
+            ),
+            None,
+        )
+        if profile is None:
+            raise HomeAssistantError(f"Brewing equipment {equipment_id} not found")
+        if profile.system_equipment_profile_id != SYSTEM_EQUIPMENT_PROFILE_G40:
+            raise HomeAssistantError("Commands are only supported for a G40")
+        if equipment_id not in self.g40_control_enabled:
+            raise HomeAssistantError(
+                "Remote control is off; turn on the G40 Remote Control switch"
+            )
+        subscriber = self.equipment_mqtt.get(profile.esp_chip_id or "")
+        if subscriber is None or not subscriber.running:
+            raise HomeAssistantError("Turn on Live MQTT for this G40 first")
+        try:
+            return await subscriber.async_send_command(action, value)
+        except (ConnectionError, ValueError) as err:
+            raise HomeAssistantError(str(err)) from err
+
+    def async_start_equipment_mqtt(self, chip_id: str) -> GrainfatherRawMqttSubscriber:
+        """Start (or return) the passive MQTT subscriber for a chip."""
+        subscriber = self.equipment_mqtt.get(chip_id)
+        if subscriber is not None and subscriber.running:
+            return subscriber
+        user_id = self.data.account.user_id if self.data else None
+        if not user_id:
+            raise HomeAssistantError("Grainfather account user ID is not known yet")
+
+        def _on_message(topic: str, payload: Any) -> None:
+            self.hass.bus.async_fire(
+                f"{DOMAIN}_mqtt_message",
+                {"chip_id": chip_id, "topic": topic, "payload": payload},
+            )
+
+        subscriber = GrainfatherRawMqttSubscriber(
+            user_id=user_id,
+            chip_id=chip_id,
+            on_update=self.async_update_listeners,
+            on_message=_on_message,
+        )
+        self.equipment_mqtt[chip_id] = subscriber
+        subscriber.start()
+        return subscriber
+
+    async def async_stop_equipment_mqtt(self, chip_id: str | None = None) -> None:
+        """Stop one passive subscriber, or all of them when chip_id is None."""
+        chip_ids = list(self.equipment_mqtt) if chip_id is None else [chip_id]
+        for key in chip_ids:
+            subscriber = self.equipment_mqtt.pop(key, None)
+            if subscriber is not None:
+                await subscriber.async_stop()
+        self.async_update_listeners()
 
     def note_user_action(self) -> None:
         """Record a user action: boost the poll cadence and refresh immediately."""
@@ -124,6 +199,9 @@ def _without_completed_sessions(snapshot: GrainfatherSnapshot) -> GrainfatherSna
         account=snapshot.account,
         brew_sessions=filtered_sessions,
         fermentation_devices=snapshot.fermentation_devices,
+        accessory_devices=snapshot.accessory_devices,
+        brewing_equipment=snapshot.brewing_equipment,
+        system_equipment_profiles=snapshot.system_equipment_profiles,
         fermentation_history_by_device_id=snapshot.fermentation_history_by_device_id,
         brew_session_history_by_batch_id=filtered_history_by_batch_id,
     )

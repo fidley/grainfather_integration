@@ -16,7 +16,11 @@ from .api import (
     brew_session_display_name,
     brew_session_unique_fragment,
 )
-from .const import DOMAIN
+from .const import (
+    DEVICE_MANUFACTURER,
+    DOMAIN,
+    MODEL_BREW_SESSION,
+)
 from .coordinator import GrainfatherDataUpdateCoordinator
 
 _MINUTES_PER_HOUR = 60
@@ -162,8 +166,8 @@ class GrainfatherFermentationStepDurationNumber(
         return DeviceInfo(
             identifiers={(DOMAIN, brew_session_device_identifier(session))},
             name=brew_session_display_name(session),
-            manufacturer="fidley",
-            model="Brew Session",
+            manufacturer=DEVICE_MANUFACTURER,
+            model=MODEL_BREW_SESSION,
             entry_type=DeviceEntryType.SERVICE,
         )
 
@@ -257,8 +261,8 @@ class GrainfatherFermentationStepTemperatureNumber(
         return DeviceInfo(
             identifiers={(DOMAIN, brew_session_device_identifier(session))},
             name=brew_session_display_name(session),
-            manufacturer="fidley",
-            model="Brew Session",
+            manufacturer=DEVICE_MANUFACTURER,
+            model=MODEL_BREW_SESSION,
             entry_type=DeviceEntryType.SERVICE,
         )
 
@@ -348,8 +352,8 @@ class GrainfatherFermentationStepFinishTemperatureNumber(
         return DeviceInfo(
             identifiers={(DOMAIN, brew_session_device_identifier(session))},
             name=brew_session_display_name(session),
-            manufacturer="fidley",
-            model="Brew Session",
+            manufacturer=DEVICE_MANUFACTURER,
+            model=MODEL_BREW_SESSION,
             entry_type=DeviceEntryType.SERVICE,
         )
 

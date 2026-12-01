@@ -770,6 +770,7 @@ class GrainfatherFermentationDeviceCard extends LitElement {
       const attrs = this.hass.states[id]?.attributes || {};
       return id.endsWith('_temperature')
         && attrs.grainfather_entity_type === 'fermentation_device'
+        && (attrs.grainfather_measurement ?? 'temperature') === 'temperature'
         && String(attrs.device_id) === String(configuredDevice);
     });
     if (byNumericDeviceId) {
@@ -783,6 +784,7 @@ class GrainfatherFermentationDeviceCard extends LitElement {
         const attrs = this.hass.states[entityId]?.attributes || {};
         return entityId.endsWith('_temperature')
           && attrs.grainfather_entity_type === 'fermentation_device'
+        && (attrs.grainfather_measurement ?? 'temperature') === 'temperature'
           && entry?.device_id === configuredDevice;
       });
       if (byRegistryDevice) {
@@ -793,7 +795,41 @@ class GrainfatherFermentationDeviceCard extends LitElement {
     return null;
   }
 
+  // The Active Charge sensor is the backend's verdict on whether this device
+  // is in a fermenting batch. Returns undefined when that sensor can't be found
+  // (e.g. older integration), so the card falls back to attribute matching.
+  _resolveActiveCharge() {
+    const temperatureId = this._resolveTemperatureEntityId();
+    const entities = this.hass?.entities;
+    const haDeviceId = entities?.[temperatureId]?.device_id;
+    if (!haDeviceId) return undefined;
+    const entry = Object.values(entities).find((candidate) =>
+      candidate?.device_id === haDeviceId
+      && candidate?.platform === 'grainfather'
+      && candidate?.translation_key === 'fermdevice_active_charge'
+    );
+    if (!entry) return undefined;
+    return this.hass.states[entry.entity_id] || null;
+  }
+
   _resolveLinkedBatchEntity() {
+    const activeCharge = this._resolveActiveCharge();
+    if (activeCharge !== undefined) {
+      const state = activeCharge?.state;
+      if (!activeCharge || state === 'unknown' || state === 'unavailable') {
+        return null;
+      }
+      const attrs = activeCharge.attributes || {};
+      if (attrs.brew_session_entity_id && this.hass.states[attrs.brew_session_entity_id]) {
+        return attrs.brew_session_entity_id;
+      }
+      const matched = Object.entries(this.hass.states).find(([, candidate]) =>
+        candidate?.attributes?.grainfather_entity_type === 'brew_session'
+        && String(candidate.attributes.brew_session_id) === String(attrs.brew_session_id)
+      );
+      return matched ? matched[0] : null;
+    }
+
     const temperatureId = this._resolveTemperatureEntityId();
     const tempAttrs = this.hass?.states[temperatureId]?.attributes || {};
     const linkedSessionId = tempAttrs.linked_brew_session_id;
@@ -1095,7 +1131,9 @@ class GrainfatherFermentationDeviceCard extends LitElement {
     const linkedBatchState = this.hass.states[linkedBatchEntityId];
     const matchedBatchAttrs = linkedBatchState?.attributes || null;
     const matchedBatchSensorId = linkedBatchEntityId;
-    const linkedSessionId = matchedBatchAttrs?.brew_session_id ?? attrs.linked_brew_session_id;
+    const gatedByActiveCharge = this._resolveActiveCharge() !== undefined;
+    const linkedSessionId = matchedBatchAttrs?.brew_session_id
+      ?? (gatedByActiveCharge ? null : attrs.linked_brew_session_id);
     const hasSession = linkedSessionId != null;
     const steps = matchedBatchAttrs?.fermentation_steps || [];
     const fermentationStart = matchedBatchAttrs?.fermentation_start_date;

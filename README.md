@@ -20,6 +20,17 @@ If you find this integration useful, you can support its development:
 - Change brew session status and fermentation steps with service actions.
 - Use button and select helpers for common brew session actions.
 - Use local integration branding on Home Assistant `2026.3+`.
+- **Experimental:** live GF30 fermentation controller telemetry and target
+  temperature control over the Grainfather MQTT broker, with GF30 cards.
+- **Experimental:** live G40 brewing controller data and remote control over
+  MQTT, with a G40 card.
+
+> [!WARNING]
+> The GF30 and G40 MQTT features and their cards are **experimental**. They
+> use the undocumented MQTT protocol of the Grainfather app, decoded from live
+> captures. Topics, fields and commands may be incomplete, wrong, or change
+> without notice. Keep an eye on your equipment while you use them, and do not
+> rely on them for unattended brewing.
 
 ## Installation
 
@@ -168,9 +179,161 @@ and `amount`.
 
 ### Fermentation Controller Target Temperature
 
-For a fermentation controller (`fermentation_device_type_id == 30`), the
-integration adds `sensor.grainfather_<device>_target_temperature` (°C) alongside
-the controller's temperature and gravity sensors.
+For a fermentation controller (`fermentation_device_type_id == 30`, or a device
+with an ESP controller), the integration adds
+`sensor.grainfather_<device>_target_temperature` (°C) alongside the
+controller's temperature and gravity sensors. When live MQTT telemetry is
+fresh, this sensor and the temperature sensor report the live values;
+otherwise they fall back to the REST history.
+
+### GF30 Live Controller (ESP/MQTT)
+
+> [!NOTE]
+> **Experimental.** GF30 live telemetry and target temperature control use the
+> undocumented Grainfather MQTT protocol and may change or break without notice.
+
+If the Grainfather API reports an ESP chip ID for a fermentation device, the
+integration also connects to the Grainfather MQTT broker over TLS (port 8883)
+and subscribes to that controller's telemetry. It adds per-device entities:
+
+- Binary sensors: *Controller Online*, *Heating*, *Cooling*, *Control Active*,
+  and diagnostics (*Managed Mode*, *Lower Temperature Alert Enabled*,
+  *OTA Update Available*).
+- Sensors: *Controller State* (`idle`, `heating`, `cooling`,
+  `control_inactive`, `offline`, `mqtt_disconnected`, `telemetry_stale`,
+  `unknown`), *Controller Hysteresis*, and diagnostics such as RSSI,
+  firmware version, error and OTA codes.
+
+The temperature and target sensors expose transport details as attributes,
+for example `controller_transport`, `live_mqtt_connected`,
+`live_mqtt_event_fresh` and `effective_temperature_source`
+(`mqtt_live` or `rest_history`). Live data counts as fresh for 180 s.
+REST polling keeps running, so the sensors still work when MQTT is unavailable.
+
+### Brewing Equipment (G40) — experimental
+
+> [!NOTE]
+> **Experimental.** G40 MQTT support, decoded sensors, remote control and the
+> G40 card are based on observed messages only.
+> Field meanings and commands may be wrong or incomplete. Remote control sends
+> real commands to the controller (including heating), so only use it while
+> you can watch the equipment.
+
+The integration reads your brewing equipment profiles from `/api/2/equipment`
+and adds one **Brewing Equipment** device per profile, named after it:
+
+- *Equipment Profile* sensor: the profile name, with every field from the API
+  (volumes, losses, `controller_type_id`, `esp_chip_id`, …) as attributes.
+- *Brewing System*: the system type from `/api/system-equipment-profiles`,
+  linked through the profile's `system_equipment_profile_id` (for example
+  `60` = *Grainfather G40*). It is also shown as the device's model ID.
+- *Controller Chip ID* (diagnostic): the chip ID of the paired controller, if any.
+
+For now, only a **Grainfather G40** profile (`system_equipment_profile_id`
+`60`) with a chip ID gets a **Live MQTT** switch, **off by default**. Other
+systems, including the G70, which uses the same controller type, get no MQTT
+entities until they have been tested. While it is on, the integration subscribes to
+`devices/<chip_id>/#` on the Grainfather broker with your account and only
+reads: it never publishes anything to the controller. Two sensors show what
+arrives:
+
+- *MQTT Status*: `off`, `connecting`, `connected`, `subscribed` or `error`.
+  Attributes hold the latest payload of up to 8 topics (each shortened to
+  1500 characters), the message count and the last error.
+- *MQTT Last Message*: the topic of the most recent message, with its payload
+  as attributes.
+
+Each message also fires a `grainfather_mqtt_message` event (`chip_id`,
+`topic`, `payload`), which you can watch under **Developer Tools > Events**.
+From the latest `events` message the G40 also gets decoded, read-only entities:
+*Current Temperature*, *Target Temperature*, *Temperature Probe 1/2*,
+*Control Mode* (`temperature` / `power`), *Heating Power*, *Power Setting*,
+*Timer Start*, *Timer End*, *Timer Duration*, the binary sensors *Heating*,
+*Pump* and *Timer Active*, and diagnostics for boil temperature, firmware,
+Wi-Fi signal and network. *Last App Command* shows the last command another
+client (such as the app) sent, decoded in its attributes, for example
+`T26.00` (target temperature), `L1` / `L2` (temperature / power mode), `O10`
+(power 10 %), `H1` / `P1` (heating / pump on), `VT65` (65-minute timer) and
+`Wpause` / `Wplay` / `Wstop`. The decoding comes
+from live captures and is not official; see [docs/api.md](docs/api.md#g40-mqtt-messages-observed).
+The controller may only publish while the Grainfather app is open.
+
+#### Controlling the G40
+
+A G40 also gets a **Remote Control** switch, **off by default**. While it and
+*Live MQTT* are on, `grainfather.g40_command` sends one command to the G40,
+like the buttons in the Grainfather app:
+
+| `action` | `value` | Command |
+|---|---|---|
+| `set_target_temperature` | 0–105 (°C) | `T66.50` |
+| `pump_on` / `pump_off` | | `P1` / `P0` |
+| `heat_on` / `heat_off` | | `H1` / `H0` |
+| `set_control_mode` | `temperature` / `power` | `L1` / `L2` |
+| `set_power` | 0–100 (%) | `O10` |
+| `set_timer` | 1–999 (minutes) | `VT65` |
+| `timer_pause` / `timer_resume` / `timer_cancel` | | `Wpause` / `Wplay` / `Wstop` |
+| `confirm` | | `D` (*SET*) |
+
+```yaml
+action: grainfather.g40_command
+data:
+  equipment_id: 110537
+  action: set_target_temperature
+  value: 66.5
+```
+
+Starting recipes, skipping stages and cancelling a session are not supported.
+A command is sent once; the G40 confirms it only in its next event, which can
+take a few minutes.
+
+### G40 Card
+
+> [!NOTE]
+> **Experimental**, like the G40 MQTT support it uses. After **▲**/**▼** the
+> card shows the new value right away and holds it for up to 15 s while the
+> G40 catches up, because the controller can keep reporting the old value for
+> a few events. If the G40 does not take the value, the card falls back to the
+> reported one.
+
+`custom:grainfather-g40-card` shows the G40 like the Grainfather app: current
+and target temperature, timer countdown, heat bar, and the **PUMP**, **▲**,
+**SET**, **▼** and **HEAT** buttons, plus control mode and timer controls.
+Below it shows the brew session with its mash steps and boil, but only when
+the G40 itself reports that session (the `sId` in its events matches the brew
+session ID); otherwise it shows that no session is linked. Then come the
+device settings, alerts and Wi-Fi details. The card can turn on *Live MQTT* and
+*Remote Control* for you; the buttons stay disabled until both are on.
+Heating needs a second press on **HEAT** to turn on, and rapid ▲/▼ presses are
+sent as one command.
+
+![G40 card with current and target temperature, timer, controller buttons, linked brew session and device settings](docs/images/g40_card.png)
+
+The current brew step is highlighted (▶, earlier steps ✓). The G40's own stage
+data is not decoded yet, so the card estimates it: *Boil* when the controller
+target is at boil temperature, otherwise the first mash step with the same
+temperature as the target. Without a match nothing is highlighted.
+
+Everything except the controller panel can be hidden in the visual editor:
+
+| Option | Shows |
+|---|---|
+| `show_header` | Device name and Wi-Fi/MQTT status |
+| `show_controls` | Control mode, timer and remote control buttons |
+| `show_session` | Linked brew session and its steps |
+| `show_settings` | Control mode, units, calibration, boil temperature, buzzer |
+| `show_alerts` | Enabled controller alerts |
+| `show_about` | Firmware, IP, MAC and Wi-Fi details |
+
+```yaml
+type: custom:grainfather-g40-card
+device: <the Grainfather-G40 device>
+show_settings: false
+show_about: false
+```
+
+The settings and alerts labels other than control mode, units and boil
+temperature are inferred from the app and may be wrong.
 
 ### Using the New Sensors
 
@@ -261,6 +424,7 @@ The integration registers these service actions:
 5. `grainfather.adjust_current_step_temperature`
 6. `grainfather.adjust_current_step_duration`
 7. `grainfather.advance_to_next_fermentation_step`
+8. `grainfather.set_controller_target_temperature`
 
 `grainfather.set_brew_session_status` accepts a `status` as either a numeric code or one of:
 
@@ -270,6 +434,21 @@ The integration registers these service actions:
 - `conditioning`
 - `serving`
 - `completed`
+
+`grainfather.set_controller_target_temperature` sets a GF30 target temperature
+(0–40 °C) over MQTT. It requires `device_id`, `temperature` and `confirm: true`.
+It succeeds only after the controller reports the new target in a fresh MQTT
+event, and fails without retrying otherwise. It does not control heating,
+cooling, control mode, or profiles. If you have more than one Grainfather
+account and the device ID matches more than one, pass `entry_id`.
+
+```yaml
+action: grainfather.set_controller_target_temperature
+data:
+  device_id: 92245
+  temperature: 18.0
+  confirm: true
+```
 
 ## Branding
 
@@ -385,6 +564,28 @@ max_items: 12
 density_unit: sg
 ```
 
+### GF30 Control and Overview Cards
+
+> [!NOTE]
+> **Experimental**, like the GF30 live controller support they use.
+
+`grainfather-gf30-control-card.js` contains two cards, each with a visual editor:
+
+- `custom:grainfather-gf30-control-card` shows one GF30 controller: current
+  and target temperature, heating/cooling/control state, MQTT freshness, and a
+  supervised target-temperature control. A change needs a deliberate confirm
+  step and calls `grainfather.set_controller_target_temperature`. The control
+  is disabled when telemetry is stale or the device mapping is ambiguous.
+- `custom:grainfather-gf30-overview-card` lists every ESP-connected GF30 as a
+  tile. Select a tile to open its control panel.
+
+The cards find controllers through entity attributes and the device registry,
+not through entity names.
+
+```yaml
+type: custom:grainfather-gf30-overview-card
+```
+
 ## Example Dashboard
 
 [dashboard.yaml](dashboard.yaml) requires **Home Assistant 2026.11 or newer**
@@ -452,12 +653,25 @@ ingredient list.
 
 ![Example recipe with rounded metrics and ingredient amounts in kg and g](docs/images/recipe_metrics.png)
 
+### G40 Card (experimental)
+
+The [G40 card](#g40-card) mirrors the G40 controller and shows the linked
+brew session and device settings.
+
+![G40 card with current and target temperature, timer, controller buttons, linked brew session and device settings](docs/images/g40_card.png)
+
 ## Current Limitations
 
 - Grainfather does not publish API documentation. Some assumptions about the
   payload come from observed responses.
-- The REST API offers no WebSocket, MQTT, or webhook channel to third parties.
-  The integration uses [adaptive polling](#adaptive-polling) (`cloud_polling`).
+- The REST API offers no push channel to third parties. The integration uses
+  [adaptive polling](#adaptive-polling) for REST data. Live GF30 telemetry uses
+  the same MQTT broker as the Grainfather app (`cloud_push`); this protocol is
+  undocumented and may change. Older Particle-based controllers have no live
+  telemetry.
+- GF30 and G40 MQTT support, including G40 remote control and the GF30 and G40
+  cards, is **experimental**. Only the Grainfather G40 profile gets G40 MQTT
+  entities. Other brewing systems, such as the G70, are not supported yet.
 
 ## Roadmap
 
@@ -465,6 +679,40 @@ ingredient list.
 2. Add entities as more Grainfather API fields and workflows are confirmed.
 
 ## Changelog
+
+### Unreleased
+
+**GF30 live controller (ESP/MQTT)** — ported from the fork by
+[Jocke1970](https://github.com/Jocke1970/grainfather_integration)
+(tag `v2026.11.0b3`).
+
+- ESP controller discovery through the REST API and a read-only MQTT/TLS
+  telemetry subscription per account, with reconnect and keepalive.
+- Live temperature and target temperature, with REST fallback when the
+  telemetry is stale.
+- New binary sensor platform and live controller sensors (see
+  [GF30 Live Controller](#gf30-live-controller-esp-mqtt)).
+- New `grainfather.set_controller_target_temperature` service with explicit
+  confirmation and fresh MQTT read-back.
+- New GF30 control and overview cards. Their texts are in the integration
+  translations (`en`, `de`, `pl`, `sv`).
+- Partial Swedish translation (`sv.json`); missing texts fall back to English.
+- `iot_class` changed to `cloud_push`.
+- Experimental [brewing equipment](#brewing-equipment-g40--experimental)
+  discovery from `/api/2/equipment`, with an on-demand MQTT subscription for
+  a G40, decoded G40 sensors, the `grainfather.g40_command` service behind an
+  off-by-default *Remote Control* switch, and the new G40 card.
+- Entity IDs are always generated from the English entity names, regardless
+  of the Home Assistant language; display names stay translated. Entity IDs
+  generated in another language (for example `..._numer_warki`) are renamed
+  to English on startup, even if the server language has since been switched
+  to English, unless you renamed them yourself.
+- Fermentation devices link to their brew session with `via_device_id` on
+  newer Home Assistant versions, which no longer accept `via_device`.
+- The Fermentation Device card shows batch details (stage, steps, controls,
+  graphs) only when the device's *Active Charge* sensor has a value. Devices
+  with no fermenting batch show "No active session". *Active Charge* now also
+  covers controllers that are linked only through the session's device list.
 
 ### 0.1.10
 

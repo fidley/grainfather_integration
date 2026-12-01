@@ -380,6 +380,97 @@ Returns the unit systems as a JSON array _(verified live)_:
 | `10` | `Metric`      |
 | `20` | `US Standard` |
 
+### `GET /2/equipment`
+
+Returns the user's brewing equipment profiles _(verified live)_ as
+`{"rows": <count>, "data": [ ... ]}`. Each item has the equipment-profile
+fields (volumes, losses, `batch_size`, `efficiency`, …) plus:
+
+| Field | Meaning |
+|---|---|
+| `controller_type_id` | Controller type; `15` was observed for a G40 |
+| `esp_chip_id` | Chip ID of the paired Wi-Fi controller, or `null`. A G40 reported a 24-hex-character ID, unlike the `prd-WFC-…` IDs of GF30 controllers |
+| `particle_device_id` | Legacy Particle controller ID, `null` for a G40 |
+| `deleted_at` | Set for deleted profiles; the integration ignores those |
+
+| `system_equipment_profile_id` | ID in `/system-equipment-profiles`, e.g. `60` = Grainfather G40 |
+
+The integration uses `esp_chip_id` for the read-only MQTT subscription
+`devices/<esp_chip_id>/#` on demand, only for G40 profiles
+(`system_equipment_profile_id` `60`).
+
+### G40 MQTT messages _(observed)_
+
+A G40 publishes on `devices/<esp_chip_id>/events` (about every 4–5 minutes in
+the first capture) with four sections. Meanings marked ✓ were matched against
+the Grainfather app or are arithmetically consistent; the rest are guesses.
+
+| Field | Meaning | |
+|---|---|---|
+| `data.t` | Current temperature; always the mean of `t0` and `t1` | ✓ |
+| `data.tT` | Target temperature (follows `T…` commands) | ✓ |
+| `data.t0`, `data.t1` | The two temperature probes | ✓ |
+| `data.hS` | Heating on/off (app showed *HEAT OFF* with `0`) | ✓ |
+| `data.pS` | Pump on/off (app sends `P0`/`P1`) | likely |
+| `data.cM` | Control mode, `1` temperature, `2` power (matches `L1`/`L2`) | ✓ |
+| `data.hO` | Heating power in temperature mode | ✓ (app user) |
+| `data.cP` | Power setting in power mode, % (set with `O<percent>`) | ✓ (app user) |
+| `data.tS` | Timer active, `1` after `VT65`, `0` while the app shows `--` | ✓ |
+| `data.tST`, `data.tET` | Timer start / end, epoch seconds; only present while a timer runs. `tET − tST` = 3899 s for a 65-minute timer | ✓ |
+| `data.tN` | Controller clock, epoch milliseconds (matches event time) | ✓ |
+| `data.aB`, `pD`, `fM` | Unknown | |
+| `session.*` | `sId` session ID, `sS` stage (`--` idle), `iId`, `dS`, `bPM` | guesses |
+| `settings.u` | Units, `1` = Celsius | likely |
+| `settings.bT` | Boil temperature (`100`) | likely |
+| `settings.bS`, `oST`, `mTA`, `mBA`, `mDA`, `sA` | Boil/strike/alert flags | guesses |
+| `metaData.v` | Firmware version | ✓ |
+| `metaData.r` | Wi-Fi signal, dBm | ✓ |
+| `metaData.s`, `ip`, `ma` | Wi-Fi SSID, IP and MAC address | ✓ |
+| `metaData.cV` | Controller type, equals `controller_type_id` `15` | ✓ |
+| `metaData.sT` | Counts down about 0.86 per second; possibly a subscription timer | |
+| `metaData.o`, `oS` | Probably OTA available / status | |
+
+Commands seen on `devices/<esp_chip_id>/command` from the app are plain text,
+not JSON:
+
+| Command | Meaning |
+|---|---|
+| `T26.00` | Set target temperature (°C, two decimals) |
+| `L1` / `L2` | Control mode: temperature / power |
+| `O10` | Power setting in power mode, 10 % (up to 100) |
+| `H1` / `H0` | Heating on / off |
+| `P1` / `P0` | Pump on / off |
+| `VT65` | Start or edit the timer, 65 minutes |
+| `Wpause` / `Wplay` / `Wstop` | Pause / resume / cancel the timer |
+| `D` | Confirm (*SET* on the controller screen) |
+| `K` | Cancel the current brew session |
+| `XA` | Skip to the *prepare* stage |
+| `XB1`, `XC0` | Skip to a step: `X<stage letter><step index>`. `B1` was sent for "skip to step"; the stage letters `B` and `C` are not identified yet |
+
+The integration decodes these (*Last App Command* sensor). With the G40's
+*Remote Control* switch on, the `grainfather.g40_command` service and the G40
+card can send `T`, `P`, `H`, `L`, `O`, `VT`, `W…` and `D`. The recipe command
+(`R…`), stage skips (`X…`) and session cancel (`K`) are never sent.
+
+### `GET /system-equipment-profiles`
+
+Returns the catalog of predefined brewing systems as a JSON array
+_(verified live, 66 entries)_. Items have the equipment-profile fields plus
+`brand`, `brand_id`, `profile_brand`, `image` and `is_public`. A user's
+equipment links to it through `system_equipment_profile_id`. Selected entries:
+
+| `id` | `name` | `controller_type_id` |
+|---|---|---|
+| `60` | Grainfather G40 | `15` |
+| `57` | Grainfather G70 | `15` |
+| `66` | Grainfather G70v2 | `15` |
+| `61` | Grainfather S40 | `40` |
+| `1`, `59`, `64`, `65` | Grainfather G30 (Bluetooth / v3) | `20` |
+| `3`, `4` | Grainfather G30 (Manual) | `30` |
+
+Third-party systems use controller types `10` and `40`. The catalog is static,
+so the integration fetches it once and caches it.
+
 ### Endpoints that returned `404`
 
 These paths returned `404` in live testing:

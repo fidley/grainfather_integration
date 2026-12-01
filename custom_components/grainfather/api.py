@@ -106,6 +106,47 @@ class GrainfatherFermentationDevice:
     last_temperature: float | None
     is_controller_linked: bool | None
     raw_payload: dict[str, Any]
+    esp_chip_id: str | None = None
+    particle_device_id: str | None = None
+
+
+@dataclass(slots=True)
+class GrainfatherAccessoryDevice:
+    """Controller/accessory metadata discovered through the Grainfather REST API."""
+
+    accessory_id: int | None
+    chip_id: str | None
+    name: str | None
+    device_type_id: int | None
+    is_particle_chip: bool | None
+    raw_payload: dict[str, Any]
+
+
+@dataclass(slots=True)
+class GrainfatherSystemEquipmentProfile:
+    """Catalog entry from /system-equipment-profiles (e.g. 60 = Grainfather G40)."""
+
+    system_profile_id: int | None
+    name: str | None
+    brand: str | None
+    controller_type_id: int | None
+    raw_payload: dict[str, Any]
+
+
+@dataclass(slots=True)
+class GrainfatherBrewingEquipment:
+    """Brewing equipment profile from /2/equipment (e.g. a G40 brewing system)."""
+
+    equipment_id: int | None
+    name: str | None
+    brand: str | None
+    controller_type_id: int | None
+    equipment_profile_type_id: int | None
+    system_equipment_profile_id: int | None
+    esp_chip_id: str | None
+    particle_device_id: str | None
+    batch_size: float | None
+    raw_payload: dict[str, Any]
 
 
 @dataclass(slots=True)
@@ -124,6 +165,15 @@ class GrainfatherSnapshot:
     account: GrainfatherAccount
     brew_sessions: tuple[GrainfatherBrewSession, ...]
     fermentation_devices: tuple[GrainfatherFermentationDevice, ...]
+    accessory_devices: tuple[GrainfatherAccessoryDevice, ...] = field(
+        default_factory=tuple
+    )
+    brewing_equipment: tuple[GrainfatherBrewingEquipment, ...] = field(
+        default_factory=tuple
+    )
+    system_equipment_profiles: dict[int, GrainfatherSystemEquipmentProfile] = field(
+        default_factory=dict
+    )
     fermentation_history_by_device_id: dict[
         int, tuple[GrainfatherHistoryPoint, ...]
     ] = field(default_factory=dict)
@@ -142,6 +192,9 @@ class GrainfatherApiClient:
         self._base_url = "https://community.grainfather.com/api"
         self._access_token: str | None = None
         self._account: GrainfatherAccount | None = None
+        self._system_equipment_profiles: dict[
+            int, GrainfatherSystemEquipmentProfile
+        ] = {}
 
     async def authenticate(self) -> None:
         payload = {"email": self._email, "password": self._password}
@@ -213,6 +266,32 @@ class GrainfatherApiClient:
             await self._request_json("GET", "/equipment/fermentation-devices")
         )
 
+        # Accessory discovery is optional: the REST/history snapshot must keep
+        # working if Grainfather changes or disables this endpoint.
+        try:
+            accessory_devices = await self.async_get_accessory_devices()
+        except GrainfatherApiError:
+            accessory_devices = ()
+
+        # Equipment discovery is optional as well; never break the snapshot.
+        try:
+            brewing_equipment = parse_brewing_equipment_payload(
+                await self._request_json("GET", "/2/equipment")
+            )
+        except GrainfatherApiError:
+            brewing_equipment = ()
+
+        # The system catalog is static, so it is fetched once and cached.
+        if not self._system_equipment_profiles:
+            try:
+                self._system_equipment_profiles = (
+                    parse_system_equipment_profiles_payload(
+                        await self._request_json("GET", "/system-equipment-profiles")
+                    )
+                )
+            except GrainfatherApiError:
+                pass
+
         history_from_date = (datetime.now(UTC) - timedelta(days=90)).strftime(
             "%Y-%m-%d"
         )
@@ -266,6 +345,9 @@ class GrainfatherApiClient:
             account=self._account or GrainfatherAccount(None, self._email, None, None),
             brew_sessions=tuple(brew_sessions),
             fermentation_devices=fermentation_devices,
+            accessory_devices=accessory_devices,
+            brewing_equipment=brewing_equipment,
+            system_equipment_profiles=dict(self._system_equipment_profiles),
             fermentation_history_by_device_id=frozen_history_by_device_id,
             brew_session_history_by_batch_id=frozen_history_by_batch_id,
         )
@@ -436,6 +518,31 @@ class GrainfatherApiClient:
             },
         )
         return parse_fermentation_device_history_payload(payload)
+
+    async def async_get_accessory_devices(
+        self,
+    ) -> tuple[GrainfatherAccessoryDevice, ...]:
+        """Return controller/accessory metadata used to discover ESP chip IDs."""
+        if self._access_token is None:
+            await self.authenticate()
+
+        try:
+            payload = await self._request_json(
+                "GET",
+                "/accessory-devices",
+                query_params={"api_token": self._access_token},
+                retry_on_auth_error=False,
+            )
+        except GrainfatherAuthenticationError:
+            await self.authenticate()
+            payload = await self._request_json(
+                "GET",
+                "/accessory-devices",
+                query_params={"api_token": self._access_token},
+                retry_on_auth_error=False,
+            )
+
+        return parse_accessory_devices_payload(payload)
 
     async def _request_json(
         self,
@@ -889,7 +996,96 @@ def parse_fermentation_device_payload(
         last_specific_gravity=_to_float(_first_value(payload, "last_sg")),
         last_temperature=_to_float(_first_value(payload, "last_temperature")),
         is_controller_linked=_to_bool(_first_value(payload, "is_controller_linked")),
+        esp_chip_id=_to_str(_first_value(payload, "esp_chip_id", "espChipId")),
+        particle_device_id=_to_str(
+            _first_value(payload, "particle_device_id", "particleDeviceId")
+        ),
         raw_payload=deepcopy(payload),
+    )
+
+
+def parse_accessory_devices_payload(
+    payload: Any,
+) -> tuple[GrainfatherAccessoryDevice, ...]:
+    """Normalize the accessory-device index used to discover ESP chip IDs."""
+    if isinstance(payload, dict):
+        payload = payload.get("data") or payload.get("devices") or []
+
+    if not isinstance(payload, list):
+        return ()
+
+    return tuple(
+        GrainfatherAccessoryDevice(
+            accessory_id=_to_int(_first_value(item, "id")),
+            chip_id=_to_str(_first_value(item, "chip_id", "chipId")),
+            name=_to_str(_first_value(item, "name")),
+            device_type_id=_to_int(
+                _first_value(item, "device_type_id", "deviceTypeId")
+            ),
+            is_particle_chip=_to_bool(
+                _first_value(item, "is_particle_chip", "isParticleChip")
+            ),
+            raw_payload=deepcopy(item),
+        )
+        for item in payload
+        if isinstance(item, dict)
+    )
+
+
+def parse_system_equipment_profiles_payload(
+    payload: Any,
+) -> dict[int, GrainfatherSystemEquipmentProfile]:
+    """Index the /system-equipment-profiles catalog by its ID."""
+    if isinstance(payload, dict):
+        payload = payload.get("data") or []
+    if not isinstance(payload, list):
+        return {}
+
+    profiles: dict[int, GrainfatherSystemEquipmentProfile] = {}
+    for item in payload:
+        if not isinstance(item, dict) or item.get("deleted_at") is not None:
+            continue
+        profile_id = _to_int(_first_value(item, "id"))
+        if profile_id is None:
+            continue
+        profiles[profile_id] = GrainfatherSystemEquipmentProfile(
+            system_profile_id=profile_id,
+            name=_to_str(_first_value(item, "name")),
+            brand=_to_str(_first_value(item, "brand")),
+            controller_type_id=_to_int(_first_value(item, "controller_type_id")),
+            raw_payload=deepcopy(item),
+        )
+    return profiles
+
+
+def parse_brewing_equipment_payload(
+    payload: Any,
+) -> tuple[GrainfatherBrewingEquipment, ...]:
+    """Normalize the /2/equipment response ({"rows": n, "data": [...]})."""
+    if isinstance(payload, dict):
+        payload = payload.get("data") or []
+    if not isinstance(payload, list):
+        return ()
+
+    return tuple(
+        GrainfatherBrewingEquipment(
+            equipment_id=_to_int(_first_value(item, "id")),
+            name=_to_str(_first_value(item, "name")),
+            brand=_to_str(_first_value(item, "brand")),
+            controller_type_id=_to_int(_first_value(item, "controller_type_id")),
+            equipment_profile_type_id=_to_int(
+                _first_value(item, "equipment_profile_type_id")
+            ),
+            system_equipment_profile_id=_to_int(
+                _first_value(item, "system_equipment_profile_id")
+            ),
+            esp_chip_id=_to_str(_first_value(item, "esp_chip_id", "espChipId")),
+            particle_device_id=_to_str(_first_value(item, "particle_device_id")),
+            batch_size=_to_float(_first_value(item, "batch_size")),
+            raw_payload=deepcopy(item),
+        )
+        for item in payload
+        if isinstance(item, dict) and item.get("deleted_at") is None
     )
 
 
@@ -947,7 +1143,13 @@ def parse_fermentation_device_history_points(
             )
         )
         target_temperature = _to_float(
-            _first_value(item, "target_temperature", "targetTemperature")
+            _first_value(
+                item,
+                "target_temperature",
+                "targetTemperature",
+                "target_temp",
+                "targetTemp",
+            )
         )
 
         if (
@@ -1081,6 +1283,12 @@ def _to_float(value: Any) -> float | None:
         return float(value)
     except (TypeError, ValueError):
         return None
+
+
+def _to_str(value: Any) -> str | None:
+    if value is None:
+        return None
+    return str(value)
 
 
 def _to_int(value: Any) -> int | None:

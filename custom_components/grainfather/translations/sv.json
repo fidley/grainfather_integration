@@ -1,0 +1,208 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Anslut till Grainfather",
+        "description": "Ange inloggningsuppgifterna för ditt Grainfather-konto.",
+        "data": {
+          "email": "E-post",
+          "password": "Lösenord"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Autentiseringen misslyckades.",
+      "cannot_connect": "Det gick inte att ansluta till Grainfather."
+    },
+    "abort": {
+      "already_configured": "Detta Grainfather-konto är redan konfigurerat."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Grainfather-inställningar",
+        "data": {
+          "include_completed_sessions": "Inkludera avslutade bryggsessioner"
+        },
+        "data_description": {
+          "include_completed_sessions": "Om alternativet är avstängt filtreras avslutade sessioner bort och deras entiteter blir otillgängliga."
+        }
+      }
+    }
+  },
+  "entity": {
+    "image": {
+      "integration_icon": {
+        "name": "Integrationsikon"
+      },
+      "session_recipe_image": {
+        "name": "Receptbild"
+      }
+    },
+    "select": {
+      "session_status": {
+        "name": "Status",
+        "state": {
+          "planning": "Planering",
+          "brewing": "Bryggning",
+          "fermenting": "Jäsning",
+          "conditioning": "Lagring",
+          "completed": "Avslutad",
+          "serving": "Servering"
+        }
+      }
+    },
+    "sensor": {
+      "session_status": {
+        "name": "Status"
+      },
+      "session_abv": {
+        "name": "Alkoholhalt"
+      },
+      "session_style": {
+        "name": "Ölstil"
+      },
+      "session_original_gravity": {
+        "name": "Stamvörtstyrka"
+      },
+      "session_final_gravity": {
+        "name": "Slutdensitet"
+      },
+      "session_batch_number": {
+        "name": "Bryggnummer"
+      },
+      "session_batch_variant_name": {
+        "name": "Bryggvariant"
+      },
+      "session_recipe_image_url": {
+        "name": "Receptbild"
+      },
+      "fermdevice_temperature": {
+        "name": "Temperatur"
+      },
+      "fermdevice_target_temperature": {
+        "name": "Måltemperatur"
+      },
+      "fermdevice_gravity": {
+        "name": "Densitet"
+      }
+    }
+  },
+  "selector": {
+    "gf30_card": {
+      "options": {
+        "supervised": "Kvitterad måltemperaturstyrning",
+        "yes": "Ja",
+        "no": "Nej",
+        "controller_online": "KONTROLLER ONLINE",
+        "controller_offline": "KONTROLLER OFFLINE",
+        "controller_unknown": "KONTROLLER OKÄND",
+        "mqtt_disconnected": "MQTT FRÅNKOPPLAD",
+        "mqtt_unknown": "MQTT OKÄND",
+        "mqtt_not_subscribed": "MQTT EJ PRENUMERERAD",
+        "mqtt_stale": "MQTT INAKTUELL",
+        "mqtt_freshness_unknown": "MQTT AKTUALITET OKÄND",
+        "mqtt_live": "MQTT LIVE",
+        "current": "AKTUELL",
+        "target": "MÅLTEMPERATUR",
+        "heat_unknown": "Värme —",
+        "heating": "🔥 Värmer",
+        "heat_off": "Värme av",
+        "cool_unknown": "Kyla —",
+        "cooling": "❄️ Kyler",
+        "cool_off": "Kyla av",
+        "control_unknown": "Styrning —",
+        "control_active": "✓ Styrning aktiv",
+        "control_off": "Styrning av",
+        "new_target": "Ny måltemperatur",
+        "decrease_target": "Sänk måltemperatur",
+        "increase_target": "Höj måltemperatur",
+        "unchanged": "Oförändrad",
+        "target_delta": "{delta} °C från nuvarande måltemperatur",
+        "arm": "ARMERA TEMPERATURÄNDRING",
+        "waiting": "Väntar på GF30…",
+        "confirm_target": "Bekräfta måltemperatur {target}",
+        "confirm_info": "GF30 får kommando 0. Ändringen godkänns först efter färsk MQTT-återläsning.",
+        "cancel": "Avbryt",
+        "apply": "VERKSTÄLL {target}",
+        "unavailable_controls": "Temperaturändring spärrad tills kontroller, MQTT, entitetskoppling och aktuell måltemperatur är verifierade.",
+        "bounds": "Enhets-ID: {id} · Tillåtet intervall: {min}–{max} °C. Ingen direkt styrning av värme, kyla eller läge.",
+        "entity_error": "Några konfigurerade entiteter saknas eller är otillgängliga. Se diagnostiken nedan.",
+        "mqtt_fallback": "Färsk MQTT-data har inte verifierats. Värden kan komma från REST/historik; temperaturändring är spärrad.",
+        "missing_controller": "Kontrollern är otillgänglig eller obligatoriska entiteter saknas. Styrningen är dold; diagnostik finns nedan.",
+        "last_write": "Senaste temperaturändring:",
+        "diagnostics": "Anslutningsdiagnostik / entitetskoppling",
+        "needs_attention": "Konfigurerade entiteter att kontrollera:",
+        "available_entities": "Tillgängliga Grainfather-entiteter för temperatur/online:",
+        "none_found": "Inga hittades. Kontrollera Utvecklarverktyg → Tillstånd och Grainfather-enheten.",
+        "yaml_hint": "Entitets-ID varierar mellan installationer. Uppdatera kortets konfiguration med korrekta ID:n; ingen controller väljs automatiskt.",
+        "pending_readback": "Väntar på MQTT-återläsning för {target}…",
+        "verified_readback": "Verifierat av GF30: {target}",
+        "mismatch_readback": "Återläsning avviker: begärt {requested}, fick {received}",
+        "timeout_readback": "Tidsgräns: GF30 verifierade inte {target}",
+        "arm_changed": "Måltemperatur eller controller ändrades efter armering. Kontrollera och bekräfta igen.",
+        "arm_disconnected": "GF30-anslutning eller koppling ändrades; armera igen.",
+        "mapping_duplicate": "Dubblerat Grainfather-enhets-ID",
+        "mapping_ambiguous_target": "Flera möjliga måltemperatursensorer",
+        "mapping_missing_target": "Måltemperatursensor saknas",
+        "mapping_wrong_owner": "{label}: entiteten tillhör en annan eller ej verifierad GF30",
+        "mapping_no_id_target": "Måltemperatursensorn saknar Grainfather-enhets-ID",
+        "mapping_no_id_temp": "Temperatursensorn saknar Grainfather-enhets-ID",
+        "mapping_temp_target_mismatch": "Olika enhets-ID för temperatur/måltemperatur: {temp} respektive {target}",
+        "mapping_config_mismatch": "Konfigurerat enhets-ID {configured} skiljer sig från sensorns {actual}",
+        "mapping_not_configured": "{label}: inte konfigurerad",
+        "mapping_not_found": "{label}: {entity} (hittades inte)",
+        "mapping_unknown": "{label}: {entity} ({state})",
+        "field_temperature": "Temperatur",
+        "field_target": "Måltemperatur",
+        "field_online": "Kontroller online",
+        "field_heating": "Värme",
+        "field_cooling": "Kyla",
+        "field_active": "Styrning aktiv",
+        "diag_controller": "Kontroller",
+        "diag_mqtt": "MQTT",
+        "diag_broker": "Broker",
+        "diag_broker_connected": "Ansluten till broker",
+        "diag_subscribed": "MQTT-prenumeration aktiv",
+        "diag_codes": "Prenumerationskoder",
+        "diag_event_fresh": "Aktuellt event",
+        "diag_event_age": "Eventets ålder (sekunder)",
+        "diag_last_event": "Senaste MQTT-event",
+        "diag_last_topic": "Senaste MQTT-topic",
+        "diag_temp_source": "Temperaturkälla",
+        "diag_target_source": "Måltemperaturkälla",
+        "diag_last_error": "Senaste MQTT-fel",
+        "diag_last_request": "Senaste ändringsbegäran",
+        "diag_requested": "Begärd måltemperatur",
+        "diag_result": "Resultat av ändring",
+        "diag_readback": "Återläst måltemperatur",
+        "diag_readback_time": "Tid för återläsning",
+        "diag_device_id": "Enhets-ID",
+        "editor_controller": "GF30-kontroller",
+        "editor_select": "Välj en Grainfather-enhet",
+        "editor_no_devices": "Ingen ESP-ansluten GF30 har upptäckts i Home Assistant.",
+        "editor_mapping_warning": "Den valda enheten har en olöst entitetskoppling. Temperaturstyrning är spärrad.",
+        "editor_title": "Kortrubrik",
+        "editor_min": "Lägsta °C",
+        "editor_max": "Högsta °C",
+        "editor_step": "Steg °C",
+        "editor_hint": "Entiteter matchas med Grainfather-enhets-ID och HA:s enhetsregister. Ändringar kräver ARMERA + VERKSTÄLL och färsk MQTT-återläsning.",
+        "editor_columns": "Kolumner på dator",
+        "editor_offline": "Visa offline-kontroller",
+        "editor_overview_hint": "GF30-kontroller upptäcks automatiskt. Välj en enhet för dess styrpanel. Inga kommandon skickas automatiskt.",
+        "overview_offline": "Kontroller offline",
+        "overview_unknown": "Kontrollerstatus okänd",
+        "overview_live": "● MQTT live",
+        "overview_not_live": "MQTT ej live",
+        "overview_target": "Måltemperatur: {target}",
+        "overview_live_data": "Livedata",
+        "overview_history": "Kan vara REST-/historikdata",
+        "overview_mapping": "Koppling: {issues}",
+        "overview_empty": "Ingen ESP-ansluten Grainfather GF30 hittades. Kontrollera integrationen och dess entiteter.",
+        "overview_selected": "Vald: {name} · ID {id}. Alla temperaturändringar kräver uttrycklig bekräftelse.",
+        "overview_pick": "Välj en kontroller för detaljer och kvitterad styrning."
+      }
+    }
+  }
+}

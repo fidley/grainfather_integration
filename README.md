@@ -168,9 +168,32 @@ and `amount`.
 
 ### Fermentation Controller Target Temperature
 
-For a fermentation controller (`fermentation_device_type_id == 30`), the
-integration adds `sensor.grainfather_<device>_target_temperature` (°C) alongside
-the controller's temperature and gravity sensors.
+For a fermentation controller (`fermentation_device_type_id == 30`, or a device
+with an ESP controller), the integration adds
+`sensor.grainfather_<device>_target_temperature` (°C) alongside the
+controller's temperature and gravity sensors. When live MQTT telemetry is
+fresh, this sensor and the temperature sensor report the live values;
+otherwise they fall back to the REST history.
+
+### GF30 Live Controller (ESP/MQTT)
+
+If the Grainfather API reports an ESP chip ID for a fermentation device, the
+integration also connects to the Grainfather MQTT broker over TLS (port 8883)
+and subscribes to that controller's telemetry. It adds per-device entities:
+
+- Binary sensors: *Controller Online*, *Heating*, *Cooling*, *Control Active*,
+  and diagnostics (*Managed Mode*, *Lower Temperature Alert Enabled*,
+  *OTA Update Available*).
+- Sensors: *Controller State* (`idle`, `heating`, `cooling`,
+  `control_inactive`, `offline`, `mqtt_disconnected`, `telemetry_stale`,
+  `unknown`), *Controller Hysteresis*, and diagnostics such as RSSI,
+  firmware version, error and OTA codes.
+
+The temperature and target sensors expose transport details as attributes,
+for example `controller_transport`, `live_mqtt_connected`,
+`live_mqtt_event_fresh` and `effective_temperature_source`
+(`mqtt_live` or `rest_history`). Live data counts as fresh for 180 s.
+REST polling keeps running, so the sensors still work when MQTT is unavailable.
 
 ### Using the New Sensors
 
@@ -261,6 +284,7 @@ The integration registers these service actions:
 5. `grainfather.adjust_current_step_temperature`
 6. `grainfather.adjust_current_step_duration`
 7. `grainfather.advance_to_next_fermentation_step`
+8. `grainfather.set_controller_target_temperature`
 
 `grainfather.set_brew_session_status` accepts a `status` as either a numeric code or one of:
 
@@ -270,6 +294,21 @@ The integration registers these service actions:
 - `conditioning`
 - `serving`
 - `completed`
+
+`grainfather.set_controller_target_temperature` sets a GF30 target temperature
+(0–40 °C) over MQTT. It requires `device_id`, `temperature` and `confirm: true`.
+It succeeds only after the controller reports the new target in a fresh MQTT
+event, and fails without retrying otherwise. It does not control heating,
+cooling, control mode, or profiles. If you have more than one Grainfather
+account and the device ID matches more than one, pass `entry_id`.
+
+```yaml
+action: grainfather.set_controller_target_temperature
+data:
+  device_id: 92245
+  temperature: 18.0
+  confirm: true
+```
 
 ## Branding
 
@@ -385,6 +424,25 @@ max_items: 12
 density_unit: sg
 ```
 
+### GF30 Control and Overview Cards
+
+`grainfather-gf30-control-card.js` contains two cards, each with a visual editor:
+
+- `custom:grainfather-gf30-control-card` shows one GF30 controller: current
+  and target temperature, heating/cooling/control state, MQTT freshness, and a
+  supervised target-temperature control. A change needs a deliberate confirm
+  step and calls `grainfather.set_controller_target_temperature`. The control
+  is disabled when telemetry is stale or the device mapping is ambiguous.
+- `custom:grainfather-gf30-overview-card` lists every ESP-connected GF30 as a
+  tile. Select a tile to open its control panel.
+
+The cards find controllers through entity attributes and the device registry,
+not through entity names.
+
+```yaml
+type: custom:grainfather-gf30-overview-card
+```
+
 ## Example Dashboard
 
 [dashboard.yaml](dashboard.yaml) requires **Home Assistant 2026.11 or newer**
@@ -456,8 +514,11 @@ ingredient list.
 
 - Grainfather does not publish API documentation. Some assumptions about the
   payload come from observed responses.
-- The REST API offers no WebSocket, MQTT, or webhook channel to third parties.
-  The integration uses [adaptive polling](#adaptive-polling) (`cloud_polling`).
+- The REST API offers no push channel to third parties. The integration uses
+  [adaptive polling](#adaptive-polling) for REST data. Live GF30 telemetry uses
+  the same MQTT broker as the Grainfather app (`cloud_push`); this protocol is
+  undocumented and may change. Older Particle-based controllers have no live
+  telemetry.
 
 ## Roadmap
 
@@ -465,6 +526,25 @@ ingredient list.
 2. Add entities as more Grainfather API fields and workflows are confirmed.
 
 ## Changelog
+
+### Unreleased
+
+**GF30 live controller (ESP/MQTT)** — ported from the fork by
+[Jocke1970](https://github.com/Jocke1970/grainfather_integration)
+(tag `v2026.11.0b3`).
+
+- ESP controller discovery through the REST API and a read-only MQTT/TLS
+  telemetry subscription per account, with reconnect and keepalive.
+- Live temperature and target temperature, with REST fallback when the
+  telemetry is stale.
+- New binary sensor platform and live controller sensors (see
+  [GF30 Live Controller](#gf30-live-controller-esp-mqtt)).
+- New `grainfather.set_controller_target_temperature` service with explicit
+  confirmation and fresh MQTT read-back.
+- New GF30 control and overview cards. Their texts are in the integration
+  translations (`en`, `de`, `pl`, `sv`).
+- Partial Swedish translation (`sv.json`); missing texts fall back to English.
+- `iot_class` changed to `cloud_push`.
 
 ### 0.1.10
 

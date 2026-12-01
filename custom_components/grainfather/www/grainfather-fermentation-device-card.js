@@ -770,6 +770,7 @@ class GrainfatherFermentationDeviceCard extends LitElement {
       const attrs = this.hass.states[id]?.attributes || {};
       return id.endsWith('_temperature')
         && attrs.grainfather_entity_type === 'fermentation_device'
+        && (attrs.grainfather_measurement ?? 'temperature') === 'temperature'
         && String(attrs.device_id) === String(configuredDevice);
     });
     if (byNumericDeviceId) {
@@ -783,6 +784,7 @@ class GrainfatherFermentationDeviceCard extends LitElement {
         const attrs = this.hass.states[entityId]?.attributes || {};
         return entityId.endsWith('_temperature')
           && attrs.grainfather_entity_type === 'fermentation_device'
+        && (attrs.grainfather_measurement ?? 'temperature') === 'temperature'
           && entry?.device_id === configuredDevice;
       });
       if (byRegistryDevice) {

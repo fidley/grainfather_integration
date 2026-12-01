@@ -24,6 +24,8 @@ from .const import (
     DOMAIN,
     POLL_BOOST_SECONDS,
 )
+from .esp_mqtt import GrainfatherEspMqttSubscriber
+from .esp_runtime import GrainfatherEspRuntimeStore
 from .polling import (
     _clamp_interval,
     compute_update_interval,
@@ -62,6 +64,8 @@ class GrainfatherDataUpdateCoordinator(DataUpdateCoordinator[GrainfatherSnapshot
         )
         self.api = api
         self.entry = entry
+        self.esp_runtime = GrainfatherEspRuntimeStore()
+        self.esp_mqtt_subscriber: GrainfatherEspMqttSubscriber | None = None
 
     def note_user_action(self) -> None:
         """Record a user action: boost the poll cadence and refresh immediately."""
@@ -124,6 +128,7 @@ def _without_completed_sessions(snapshot: GrainfatherSnapshot) -> GrainfatherSna
         account=snapshot.account,
         brew_sessions=filtered_sessions,
         fermentation_devices=snapshot.fermentation_devices,
+        accessory_devices=snapshot.accessory_devices,
         fermentation_history_by_device_id=snapshot.fermentation_history_by_device_id,
         brew_session_history_by_batch_id=filtered_history_by_batch_id,
     )

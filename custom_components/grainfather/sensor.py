@@ -14,7 +14,7 @@ from homeassistant.const import UnitOfTemperature, UnitOfTime, UnitOfVolume
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceEntryType
-from homeassistant.helpers.entity import DeviceInfo
+from homeassistant.helpers.entity import DeviceInfo, EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -37,6 +37,7 @@ from .const import (
 )
 from .coordinator import GrainfatherDataUpdateCoordinator
 from .density import sg_to_plato
+from .esp_runtime import controller_operating_state, event_age_seconds, event_is_fresh
 from .history_importer import batch_statistic_id
 
 _MAX_EXPOSED_BATCH_HISTORY_POINTS = 20
@@ -58,6 +59,61 @@ def _calc_abv(og: float | None, fg: float | None) -> float | None:
     if og is None or fg is None:
         return None
     return round((og - fg) * 131.25, 2)
+
+
+def _diagnostic(key: str, name: str) -> SensorEntityDescription:
+    return SensorEntityDescription(
+        key=key, name=name, entity_category=EntityCategory.DIAGNOSTIC
+    )
+
+
+LIVE_CONTROLLER_SENSORS: tuple[SensorEntityDescription, ...] = (
+    SensorEntityDescription(
+        key="controller_state",
+        name="Controller State",
+        device_class=SensorDeviceClass.ENUM,
+        options=[
+            "idle",
+            "heating",
+            "cooling",
+            "control_inactive",
+            "offline",
+            "mqtt_disconnected",
+            "telemetry_stale",
+            "unknown",
+        ],
+    ),
+    SensorEntityDescription(
+        key="controller_rssi",
+        name="Controller RSSI",
+        native_unit_of_measurement="dBm",
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    SensorEntityDescription(
+        key="controller_hysteresis",
+        name="Controller Hysteresis",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        suggested_display_precision=1,
+    ),
+    SensorEntityDescription(
+        key="controller_temperature_offset",
+        name="Controller Temperature Offset",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        suggested_display_precision=1,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    _diagnostic("control_mode", "Control Mode Code"),
+    _diagnostic("controller_units", "Units Code"),
+    _diagnostic("firmware_version", "Firmware Version"),
+    _diagnostic("controller_error_code", "Controller Error Code"),
+    _diagnostic("controller_ota_status", "OTA Status Code"),
+    _diagnostic("session_id", "Controller Session ID"),
+    _diagnostic("session_stage", "Controller Session Stage"),
+    _diagnostic("stage_end_time", "Controller Stage End Time"),
+    _diagnostic("live_mqtt_event_subscription_time", "MQTT Event Subscription Value"),
+)
 
 
 def _plato_from_session(
@@ -425,6 +481,173 @@ def _get_collaborating_devices(
     return collaborators
 
 
+def _fresh_live_event(
+    device: GrainfatherFermentationDevice,
+    coordinator: GrainfatherDataUpdateCoordinator,
+):
+    """Return current ESP event only while it is fresh enough to beat REST."""
+    if not device.esp_chip_id:
+        return None
+    live = coordinator.esp_runtime.get(device.esp_chip_id)
+    if not event_is_fresh(live):
+        return None
+    return live.event if live else None
+
+
+def _controller_runtime_metadata(
+    device: GrainfatherFermentationDevice,
+    coordinator: GrainfatherDataUpdateCoordinator,
+) -> dict[str, Any]:
+    """Describe controller transport and live MQTT telemetry observations."""
+    snapshot = coordinator.data
+    if device.esp_chip_id:
+        accessory = next(
+            (
+                item
+                for item in snapshot.accessory_devices
+                if item.chip_id
+                and item.chip_id.casefold() == device.esp_chip_id.casefold()
+            ),
+            None,
+        )
+        live = coordinator.esp_runtime.get(device.esp_chip_id)
+        event = live.event if live else None
+        meta = live.meta if live else None
+        event_age = event_age_seconds(live)
+        event_fresh = event_is_fresh(live)
+        return {
+            "controller_transport": "esp_mqtt",
+            "esp_chip_id": device.esp_chip_id,
+            "particle_device_id": device.particle_device_id,
+            "accessory_device_discovered": accessory is not None,
+            "accessory_device_id": accessory.accessory_id if accessory else None,
+            "accessory_device_type_id": accessory.device_type_id if accessory else None,
+            "accessory_device_name": accessory.name if accessory else None,
+            "live_mqtt_transport_connected": (
+                live.broker_connected if live else False
+            ),
+            "live_mqtt_subscribed": live.mqtt_subscribed if live else False,
+            "live_mqtt_subscription_codes": (
+                list(live.subscription_codes)
+                if live and live.subscription_codes is not None
+                else None
+            ),
+            "live_mqtt_connected": (
+                bool(live and live.broker_connected and live.mqtt_subscribed)
+            ),
+            "live_mqtt_broker": live.broker if live else None,
+            "controller_online": live.device_online if live else None,
+            "live_mqtt_last_message_at": (
+                live.last_message_at.isoformat()
+                if live and live.last_message_at
+                else None
+            ),
+            "live_mqtt_last_topic": live.last_topic if live else None,
+            "live_mqtt_event_last_received_at": (
+                live.last_event_at.isoformat()
+                if live and live.last_event_at
+                else None
+            ),
+            "live_mqtt_event_age_seconds": (
+                round(event_age, 1) if event_age is not None else None
+            ),
+            "live_mqtt_event_fresh": event_fresh,
+            "live_mqtt_last_error": (
+                live.last_connection_error if live else None
+            ),
+            "live_mqtt_observed_external_command_at": (
+                live.observed_external_command_at.isoformat()
+                if live and live.observed_external_command_at
+                else None
+            ),
+            "live_mqtt_observed_external_command_id": (
+                live.observed_external_command_id if live else None
+            ),
+            "live_mqtt_observed_external_command_value": (
+                live.observed_external_command_value if live else None
+            ),
+            "live_mqtt_observed_external_command_payload": (
+                live.observed_external_command_payload if live else None
+            ),
+            "live_mqtt_observed_external_command_count": (
+                live.observed_external_command_count if live else 0
+            ),
+            "target_write_last_requested_at": (
+                live.target_write_last_requested_at.isoformat()
+                if live and live.target_write_last_requested_at
+                else None
+            ),
+            "target_write_last_requested_value": (
+                live.target_write_last_requested_value if live else None
+            ),
+            "target_write_last_result": (
+                live.target_write_last_result if live else None
+            ),
+            "target_write_last_readback_at": (
+                live.target_write_last_readback_at.isoformat()
+                if live and live.target_write_last_readback_at
+                else None
+            ),
+            "target_write_last_readback_value": (
+                live.target_write_last_readback_value if live else None
+            ),
+            "live_mqtt_telemetry_keepalive_last_sent_at": (
+                live.telemetry_keepalive_last_sent_at.isoformat()
+                if live and live.telemetry_keepalive_last_sent_at
+                else None
+            ),
+            "live_mqtt_telemetry_keepalive_seconds": (
+                live.telemetry_keepalive_seconds if live else None
+            ),
+            "live_mqtt_telemetry_keepalive_count": (
+                live.telemetry_keepalive_count if live else 0
+            ),
+            "live_temperature": event.temperature if event else None,
+            "live_target_temperature": event.target_temperature if event else None,
+            "live_mqtt_event_subscription_time": (
+                event.subscription_time if event else None
+            ),
+            "heating": event.heating if event else None,
+            "cooling": event.cooling if event else None,
+            "controller_rssi": event.rssi if event else (meta.rssi if meta else None),
+            "control_mode": event.control_mode if event else None,
+            "control_active": event.control_active if event else None,
+            "controller_units": event.units if event else None,
+            "controller_hysteresis": event.hysteresis if event else None,
+            "controller_temperature_offset": (
+                event.temperature_offset if event else None
+            ),
+            "lower_temp_alert_enabled": (
+                event.lower_temp_alert_enabled if event else None
+            ),
+            "session_id": event.session_id if event else None,
+            "managed_mode": event.managed_mode if event else None,
+            "session_stage": event.session_stage if event else None,
+            "stage_end_time": event.stage_end_time if event else None,
+            "firmware_version": meta.firmware_version if meta else None,
+            "controller_error_code": meta.error_code if meta else None,
+            "controller_ota_available": meta.ota_available if meta else None,
+            "controller_ota_status": meta.ota_status if meta else None,
+        }
+
+    if device.particle_device_id:
+        return {
+            "controller_transport": "particle",
+            "esp_chip_id": None,
+            "particle_device_id": device.particle_device_id,
+            "accessory_device_discovered": False,
+            "live_mqtt_connected": False,
+        }
+
+    return {
+        "controller_transport": "unknown",
+        "esp_chip_id": None,
+        "particle_device_id": None,
+        "accessory_device_discovered": False,
+        "live_mqtt_connected": False,
+    }
+
+
 def _session_batch_number_attributes(
     session: GrainfatherBrewSession,
     snapshot: GrainfatherSnapshot,
@@ -607,7 +830,18 @@ def _build_sensor_entities(
                 )
             )
 
-        if device.fermentation_device_type_id == 30:
+        if (
+            device.fermentation_device_type_id == 30
+            or device.esp_chip_id
+            or device.is_controller_linked is True
+            or _last_history_value(
+                coordinator.data.fermentation_history_by_device_id.get(
+                    device.device_id, ()
+                ),
+                "target_temperature",
+            )
+            is not None
+        ):
             target_temp_unique_id = (
                 f"{entry.entry_id}_fermdevice_{device.device_id}_target_temperature"
             )
@@ -616,6 +850,21 @@ def _build_sensor_entities(
                 entities.append(
                     GrainfatherFermDeviceTargetTemperatureSensor(
                         coordinator, entry, device.device_id
+                    )
+                )
+
+        if device.esp_chip_id:
+            for description in LIVE_CONTROLLER_SENSORS:
+                live_unique_id = (
+                    f"{entry.entry_id}_fermdevice_{device.device_id}_"
+                    f"{description.key}"
+                )
+                if live_unique_id in known_unique_ids:
+                    continue
+                known_unique_ids.add(live_unique_id)
+                entities.append(
+                    GrainfatherFermDeviceLiveSensor(
+                        coordinator, entry, device.device_id, description
                     )
                 )
 
@@ -814,6 +1063,93 @@ class GrainfatherFermDeviceActiveChargeSensor(
         return attrs
 
 
+class GrainfatherFermDeviceLiveSensor(
+    CoordinatorEntity[GrainfatherDataUpdateCoordinator],
+    SensorEntity,
+):
+    """One normalized live controller value exposed as a real HA sensor."""
+
+    def __init__(
+        self,
+        coordinator: GrainfatherDataUpdateCoordinator,
+        entry: ConfigEntry,
+        device_id: int,
+        description: SensorEntityDescription,
+    ) -> None:
+        super().__init__(coordinator)
+        self.entity_description = description
+        self._device_id = device_id
+        self._attr_has_entity_name = True
+        self._attr_unique_id = (
+            f"{entry.entry_id}_fermdevice_{device_id}_{description.key}"
+        )
+
+    @property
+    def _device(self) -> GrainfatherFermentationDevice | None:
+        return next(
+            (
+                device
+                for device in self.coordinator.data.fermentation_devices
+                if device.device_id == self._device_id
+            ),
+            None,
+        )
+
+    @property
+    def available(self) -> bool:
+        device = self._device
+        return bool(device and device.esp_chip_id)
+
+    @property
+    def device_info(self) -> DeviceInfo | None:
+        device = self._device
+        if device is None:
+            return None
+        return _ferm_device_info(device, self.coordinator.data)
+
+    @property
+    def native_value(self) -> Any:
+        device = self._device
+        if device is None or not device.esp_chip_id:
+            return None
+        live = self.coordinator.esp_runtime.get(device.esp_chip_id)
+        if live is None:
+            return None
+        event = live.event
+        meta = live.meta
+        key = self.entity_description.key
+
+        if key == "controller_state":
+            return controller_operating_state(live)
+        if key == "controller_rssi":
+            if event and event.rssi is not None:
+                return event.rssi
+            return meta.rssi if meta else None
+        if key == "controller_hysteresis":
+            return event.hysteresis if event else None
+        if key == "controller_temperature_offset":
+            return event.temperature_offset if event else None
+        if key == "control_mode":
+            return event.control_mode if event else None
+        if key == "controller_units":
+            return event.units if event else None
+        if key == "firmware_version":
+            return meta.firmware_version if meta else None
+        if key == "controller_error_code":
+            return meta.error_code if meta else None
+        if key == "controller_ota_status":
+            return meta.ota_status if meta else None
+        if key == "session_id":
+            return event.session_id if event else None
+        if key == "session_stage":
+            return event.session_stage if event else None
+        if key == "stage_end_time":
+            return event.stage_end_time if event else None
+        if key == "live_mqtt_event_subscription_time":
+            return event.subscription_time if event else None
+        return None
+
+
 class GrainfatherFermDeviceTemperatureSensor(
     CoordinatorEntity[GrainfatherDataUpdateCoordinator],
     SensorEntity,
@@ -850,6 +1186,9 @@ class GrainfatherFermDeviceTemperatureSensor(
         device = self._device
         if device is None:
             return None
+        event = _fresh_live_event(device, self.coordinator)
+        if event is not None and event.temperature is not None:
+            return event.temperature
         if device.last_temperature is not None:
             return device.last_temperature
         history = self.coordinator.data.fermentation_history_by_device_id.get(
@@ -875,8 +1214,15 @@ class GrainfatherFermDeviceTemperatureSensor(
             tuple(),
         )
         collaborators = _get_collaborating_devices(device, self.coordinator.data)
+        live_event = _fresh_live_event(device, self.coordinator)
         return {
             "grainfather_entity_type": "fermentation_device",
+            "grainfather_measurement": "temperature",
+            "effective_temperature_source": (
+                "mqtt_live"
+                if live_event is not None and live_event.temperature is not None
+                else "rest_history"
+            ),
             "device_id": device.device_id,
             "last_heard": device.last_heard,
             "last_specific_gravity": device.last_specific_gravity,
@@ -885,6 +1231,7 @@ class GrainfatherFermDeviceTemperatureSensor(
             ),
             "linked_brew_session_name": device.linked_brew_session_name,
             "is_controller_linked": device.is_controller_linked,
+            **_controller_runtime_metadata(device, self.coordinator),
             "collaborating_devices": collaborators,
             "default_density_unit": self.coordinator.entry.options.get(
                 CONF_DEFAULT_DENSITY_UNIT,
@@ -951,6 +1298,8 @@ class GrainfatherFermDeviceGravitySensor(
         )
         collaborators = _get_collaborating_devices(device, self.coordinator.data)
         return {
+            "grainfather_entity_type": "fermentation_device",
+            "grainfather_measurement": "gravity",
             "device_id": device.device_id,
             "last_heard": device.last_heard,
             "linked_brew_session_id": _resolved_linked_session_id(
@@ -1026,6 +1375,9 @@ class GrainfatherFermDeviceTargetTemperatureSensor(
         device = self._device
         if device is None:
             return None
+        event = _fresh_live_event(device, self.coordinator)
+        if event is not None and event.target_temperature is not None:
+            return event.target_temperature
         history = self.coordinator.data.fermentation_history_by_device_id.get(
             device.device_id or -1,
             tuple(),
@@ -1044,12 +1396,22 @@ class GrainfatherFermDeviceTargetTemperatureSensor(
         device = self._device
         if device is None:
             return None
+        live_event = _fresh_live_event(device, self.coordinator)
         return {
             "grainfather_entity_type": "fermentation_device",
+            "grainfather_measurement": "target_temperature",
+            "effective_target_temperature_source": (
+                "mqtt_live"
+                if live_event is not None
+                and live_event.target_temperature is not None
+                else "rest_history"
+            ),
             "device_id": device.device_id,
             "last_heard": device.last_heard,
             "linked_brew_session_id": _resolved_linked_session_id(
                 device, self.coordinator.data
             ),
             "linked_brew_session_name": device.linked_brew_session_name,
+            "is_controller_linked": device.is_controller_linked,
+            **_controller_runtime_metadata(device, self.coordinator),
         }

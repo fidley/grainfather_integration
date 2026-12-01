@@ -9,6 +9,7 @@ from custom_components.grainfather.api import (
     brew_session_display_name,
     brew_session_unique_fragment,
     build_brew_session_update_payload,
+    parse_accessory_devices_payload,
     parse_account_payload,
     parse_batch_payload,
     parse_fermentation_device_history_payload,
@@ -610,6 +611,33 @@ def test_async_get_brew_sessions_follows_pagination_and_sets_deleted_flag() -> N
     ]
 
 
+def test_parse_esp_controller_identifiers_preserve_case() -> None:
+    devices = parse_fermentation_devices_payload(
+        [
+            {"id": 1, "esp_chip_id": "prd-WFC-B12-AbC"},
+            {"id": 2, "particleDeviceId": 12345},
+        ]
+    )
+    assert devices[0].esp_chip_id == "prd-WFC-B12-AbC"
+    assert devices[0].particle_device_id is None
+    assert devices[1].esp_chip_id is None
+    assert devices[1].particle_device_id == "12345"
+
+    accessories = parse_accessory_devices_payload(
+        {
+            "data": [
+                {"id": 9, "chipId": "prd-WFC-B12-AbC", "deviceTypeId": 3},
+                "ignored",
+            ]
+        }
+    )
+    assert len(accessories) == 1
+    assert accessories[0].accessory_id == 9
+    assert accessories[0].chip_id == "prd-WFC-B12-AbC"
+    assert accessories[0].device_type_id == 3
+    assert parse_accessory_devices_payload(None) == ()
+
+
 def test_parse_fermentation_device_history_payload() -> None:
     list_payload = [{"temperature": 20.1}, {"temperature": 20.2}]
     dict_payload = {"data": [{"temperature": 21.0}]}
@@ -760,6 +788,8 @@ def test_async_get_snapshot_indexes_history_by_device_and_brew_session() -> None
             retry_on_auth_error: bool = True,
         ):
             del method, json_payload, query_params, retry_on_auth_error
+            if path == "/accessory-devices":
+                raise GrainfatherApiError("accessory endpoint disabled")
             if path == "/equipment/fermentation-devices":
                 return [
                     {
@@ -795,6 +825,7 @@ def test_async_get_snapshot_indexes_history_by_device_and_brew_session() -> None
 
     snapshot = asyncio.run(client.async_get_snapshot())
 
+    assert snapshot.accessory_devices == ()
     assert 69884 in snapshot.fermentation_history_by_device_id
     assert len(snapshot.fermentation_history_by_device_id[69884]) == 1
     assert 1378631 in snapshot.brew_session_history_by_batch_id

@@ -1,3 +1,5 @@
+import json
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 from custom_components.grainfather.api import (
@@ -7,7 +9,9 @@ from custom_components.grainfather.api import (
     brew_session_unique_fragment,
     parse_batch_payload,
 )
+from custom_components.grainfather.esp_runtime import GrainfatherEspRuntimeStore
 from custom_components.grainfather.sensor import (
+    LIVE_CONTROLLER_SENSORS,
     SESSION_SENSORS,
     _build_sensor_entities,
     _gravity_fallback,
@@ -244,4 +248,58 @@ def test_controller_device_infers_session_and_sibling_gravity() -> None:
     assert _resolved_linked_session_id(controller, snapshot) == batch_id
     assert _resolved_linked_session_id(pill, snapshot) == batch_id
     assert _gravity_fallback(controller, snapshot) == 1.010
+
+
+def _esp_device(device_id: int, chip_id: str) -> GrainfatherFermentationDevice:
+    device = _device(device_id, None, name="GF30", temperature=18.0)
+    device.esp_chip_id = chip_id
+    return device
+
+
+def _ingest_event(store, chip_id: str, *, received_at: datetime) -> None:
+    store.ingest(
+        f"devices/{chip_id}/events",
+        json.dumps({"data": {"temp": 12.5, "target": 11.0, "heatStatus": 0}}),
+        received_at=received_at,
+    )
+
+
+def test_esp_controller_prefers_fresh_mqtt_and_falls_back_to_rest() -> None:
+    chip_id = "prd-WFC-B12-AbC"
+    store = GrainfatherEspRuntimeStore()
+    coordinator = SimpleNamespace(
+        data=_snapshot((_esp_device(7, chip_id),)),
+        last_update_success=True,
+        esp_runtime=store,
+    )
+    entities = {entity.unique_id: entity for entity in _entities(coordinator)}
+    temperature = entities["test-entry_fermdevice_7_temperature"]
+    target = entities["test-entry_fermdevice_7_target_temperature"]
+    for description in LIVE_CONTROLLER_SENSORS:
+        assert f"test-entry_fermdevice_7_{description.key}" in entities
+
+    assert temperature.native_value == 18.0
+    assert target.native_value is None
+
+    _ingest_event(store, chip_id, received_at=datetime.now(UTC))
+    assert temperature.native_value == 12.5
+    assert target.native_value == 11.0
+    attrs = temperature.extra_state_attributes
+    assert attrs["grainfather_measurement"] == "temperature"
+    assert attrs["effective_temperature_source"] == "mqtt_live"
+    assert attrs["controller_transport"] == "esp_mqtt"
+    assert attrs["esp_chip_id"] == chip_id
+    assert target.extra_state_attributes["grainfather_measurement"] == (
+        "target_temperature"
+    )
+
+    _ingest_event(
+        store, chip_id, received_at=datetime.now(UTC) - timedelta(hours=1)
+    )
+    assert temperature.native_value == 18.0
+    assert target.native_value is None
+    assert (
+        temperature.extra_state_attributes["effective_temperature_source"]
+        == "rest_history"
+    )
 

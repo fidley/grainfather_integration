@@ -1,7 +1,10 @@
+from dataclasses import replace
 from unittest.mock import AsyncMock, call, patch
 
+import pytest
 from homeassistant.config_entries import ConfigEntryDisabler
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -16,6 +19,8 @@ from custom_components.grainfather.api import (
 )
 from custom_components.grainfather.const import (
     CONF_BREW_SESSION_ID,
+    CONF_CONFIRM,
+    CONF_DEVICE_ID,
     CONF_DURATION_MINUTES,
     CONF_EMAIL,
     CONF_ENTRY_ID,
@@ -32,6 +37,7 @@ from custom_components.grainfather.const import (
     SERVICE_ADVANCE_TO_NEXT_FERMENTATION_STEP,
     SERVICE_CLEAR_FERMENTATION_STEP_FINISH_TEMPERATURE,
     SERVICE_SET_BREW_SESSION_STATUS,
+    SERVICE_SET_CONTROLLER_TARGET_TEMPERATURE,
     SERVICE_SET_FERMENTATION_STEP_DURATION,
     SERVICE_SET_FERMENTATION_STEPS,
 )
@@ -456,3 +462,92 @@ async def test_services_dispatch_all_fermentation_mutations(hass) -> None:
     ]
     update_steps.assert_awaited_once_with(700, 1001, steps)
     assert note_user_action.call_count == 6
+
+
+class _FakeEspSubscriber:
+    instances: list["_FakeEspSubscriber"] = []
+
+    def __init__(self, *, user_id, chip_ids, runtime_store, on_update) -> None:
+        self.user_id = user_id
+        self.chip_ids = chip_ids
+        self.running = False
+        self.async_stop = AsyncMock(side_effect=self._stop)
+        self.async_set_target_temperature = AsyncMock()
+        _FakeEspSubscriber.instances.append(self)
+
+    def start(self) -> None:
+        self.running = True
+
+    async def _stop(self) -> None:
+        self.running = False
+
+
+def _esp_snapshot(chip_id: str = "prd-WFC-B12-AbC") -> GrainfatherSnapshot:
+    snapshot = _snapshot()
+    device = snapshot.fermentation_devices[0]
+    device.esp_chip_id = chip_id
+    return replace(
+        snapshot,
+        account=GrainfatherAccount("4242", "brewer@example.com", None, None),
+    )
+
+
+async def test_esp_mqtt_subscriber_and_supervised_target_service(hass) -> None:
+    _FakeEspSubscriber.instances = []
+    with patch(
+        "custom_components.grainfather.GrainfatherEspMqttSubscriber",
+        _FakeEspSubscriber,
+    ):
+        entry = await _setup_entry(hass, _esp_snapshot())
+
+    assert len(_FakeEspSubscriber.instances) == 1
+    subscriber = _FakeEspSubscriber.instances[0]
+    assert subscriber.user_id == "4242"
+    # MQTT topics are case-sensitive: the API casing must be preserved.
+    assert subscriber.chip_ids == ("prd-WFC-B12-AbC",)
+    assert subscriber.running
+    assert hass.services.has_service(DOMAIN, SERVICE_SET_CONTROLLER_TARGET_TEMPERATURE)
+
+    async def _call(**data):
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_SET_CONTROLLER_TARGET_TEMPERATURE,
+            {CONF_DEVICE_ID: 30, CONF_TEMPERATURE: 18.5, **data},
+            blocking=True,
+        )
+
+    with pytest.raises(HomeAssistantError, match="confirm"):
+        await _call(**{CONF_CONFIRM: False})
+    with pytest.raises(HomeAssistantError, match="not found"):
+        await _call(**{CONF_CONFIRM: True, CONF_DEVICE_ID: 999})
+    subscriber.async_set_target_temperature.assert_not_awaited()
+
+    subscriber.async_set_target_temperature.side_effect = TimeoutError("no readback")
+    with pytest.raises(HomeAssistantError, match="no readback"):
+        await _call(**{CONF_CONFIRM: True})
+
+    subscriber.async_set_target_temperature.side_effect = None
+    await _call(**{CONF_CONFIRM: True, CONF_ENTRY_ID: entry.entry_id})
+    subscriber.async_set_target_temperature.assert_awaited_with(
+        "prd-WFC-B12-AbC", 18.5
+    )
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    subscriber.async_stop.assert_awaited()
+    assert not hass.services.has_service(
+        DOMAIN, SERVICE_SET_CONTROLLER_TARGET_TEMPERATURE
+    )
+
+
+async def test_target_service_rejects_device_without_esp_controller(hass) -> None:
+    await _setup_entry(hass, _snapshot())
+
+    with pytest.raises(HomeAssistantError, match="no ESP controller"):
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_SET_CONTROLLER_TARGET_TEMPERATURE,
+            {CONF_DEVICE_ID: 30, CONF_TEMPERATURE: 18.5, CONF_CONFIRM: True},
+            blocking=True,
+        )
+

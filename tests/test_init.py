@@ -631,3 +631,128 @@ async def test_polish_entity_ids_are_migrated_after_switch_to_english(hass) -> N
         hass, "sensor", f"{entry.entry_id}_session_{fragment}_batch_number"
     ) == "sensor.42_1001_runtime_test_batch_batch_number"
 
+
+class _FakeRawSubscriber:
+    instances: list["_FakeRawSubscriber"] = []
+
+    def __init__(self, *, user_id, chip_id, on_update, on_message=None) -> None:
+        from custom_components.grainfather.equipment_mqtt import (
+            GrainfatherRawMqttState,
+        )
+
+        self.user_id = user_id
+        self.chip_id = chip_id
+        self.on_update = on_update
+        self.running = False
+        self.state = GrainfatherRawMqttState(chip_id=chip_id)
+        self.async_stop = AsyncMock(side_effect=self._stop)
+        _FakeRawSubscriber.instances.append(self)
+
+    def start(self) -> None:
+        self.running = True
+        self.state.connected = self.state.subscribed = True
+
+    async def _stop(self) -> None:
+        self.running = False
+
+
+async def test_brewing_equipment_is_discovered_and_mqtt_is_on_demand(hass) -> None:
+    from custom_components.grainfather.api import (
+        parse_brewing_equipment_payload,
+        parse_system_equipment_profiles_payload,
+    )
+
+    _FakeRawSubscriber.instances = []
+    snapshot = replace(
+        _snapshot(),
+        account=GrainfatherAccount("118197", "brewer@example.com", None, None),
+        brewing_equipment=parse_brewing_equipment_payload(
+            {
+                "data": [
+                    {
+                        "id": 110537,
+                        "name": "Grainfather-G40",
+                        "controller_type_id": 15,
+                        "system_equipment_profile_id": 60,
+                        "batch_size": 40,
+                        "esp_chip_id": "230036000f47313130333031",
+                    },
+                    {"id": 131122, "name": "No Sparge", "esp_chip_id": None},
+                    {
+                        "id": 777,
+                        "name": "My G70",
+                        "controller_type_id": 15,
+                        "system_equipment_profile_id": 57,
+                        "esp_chip_id": "g70chip",
+                    },
+                ]
+            }
+        ),
+        system_equipment_profiles=parse_system_equipment_profiles_payload(
+            [
+                {"id": 60, "name": "Grainfather G40", "controller_type_id": 15},
+                {"id": 57, "name": "Grainfather G70", "controller_type_id": 15},
+            ]
+        ),
+    )
+    with patch(
+        "custom_components.grainfather.coordinator.GrainfatherRawMqttSubscriber",
+        _FakeRawSubscriber,
+    ):
+        entry = await _setup_entry(hass, snapshot)
+        prefix = f"{entry.entry_id}_equipment_110537"
+        profile = hass.states.get(_entity_id(hass, "sensor", f"{prefix}_profile"))
+        assert profile.state == "Grainfather-G40"
+        assert profile.attributes["controller_type_id"] == 15
+        assert profile.attributes["batch_size"] == 40
+        chip = hass.states.get(_entity_id(hass, "sensor", f"{prefix}_chip_id"))
+        assert chip.state == "230036000f47313130333031"
+        status_id = _entity_id(hass, "sensor", f"{prefix}_mqtt_status")
+        switch_id = _entity_id(hass, "switch", f"{prefix}_mqtt")
+        assert hass.states.get(switch_id).state == "off"
+        assert hass.states.get(status_id).state == "off"
+        assert not _FakeRawSubscriber.instances
+        system = hass.states.get(
+            _entity_id(hass, "sensor", f"{prefix}_system_profile")
+        )
+        assert system.state == "Grainfather G40"
+        assert profile.attributes["system_equipment_profile_name"] == (
+            "Grainfather G40"
+        )
+        assert profile.attributes["live_mqtt_supported"] is True
+        # Only a G40 with a chip ID gets live MQTT: not a profile without a
+        # chip, and not a G70 even though it shares the controller type.
+        for other_id in (131122, 777):
+            for platform, key in (("switch", "mqtt"), ("sensor", "mqtt_status")):
+                assert (
+                    er.async_get(hass).async_get_entity_id(
+                        platform, DOMAIN, f"{entry.entry_id}_equipment_{other_id}_{key}"
+                    )
+                    is None
+                )
+        g70 = hass.states.get(
+            _entity_id(hass, "sensor", f"{entry.entry_id}_equipment_777_profile")
+        )
+        assert g70.attributes["live_mqtt_supported"] is False
+
+        await hass.services.async_call(
+            "switch", "turn_on", {"entity_id": switch_id}, blocking=True
+        )
+        subscriber = _FakeRawSubscriber.instances[0]
+        assert subscriber.user_id == "118197"
+        assert subscriber.chip_id == "230036000f47313130333031"
+        subscriber.state.messages["status"] = {"received_at": "t", "payload": 1}
+        subscriber.on_update()
+        await hass.async_block_till_done()
+        assert hass.states.get(switch_id).state == "on"
+        status = hass.states.get(status_id)
+        assert status.state == "subscribed"
+        assert status.attributes["messages"] == {
+            "status": {"received_at": "t", "payload": 1}
+        }
+
+        await hass.services.async_call(
+            "switch", "turn_off", {"entity_id": switch_id}, blocking=True
+        )
+        subscriber.async_stop.assert_awaited()
+        assert hass.states.get(status_id).state == "off"

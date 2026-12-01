@@ -73,6 +73,7 @@ PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
     Platform.NUMBER,
     Platform.SELECT,
+    Platform.SWITCH,
 ]
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -377,6 +378,17 @@ async def _async_prune_stale_registry_entries(
 ) -> None:
     await _async_remove_stale_session_entities(hass, entry, coordinator)
     await _async_remove_stale_fermentation_device_entities(hass, entry, coordinator)
+    if coordinator.data.brewing_equipment:
+        await _async_remove_stale_prefixed_entities(
+            hass,
+            entry,
+            f"{entry.entry_id}_equipment_",
+            {
+                str(profile.equipment_id)
+                for profile in coordinator.data.brewing_equipment
+                if profile.equipment_id is not None
+            },
+        )
     await _async_remove_orphan_grainfather_devices(hass, entry, coordinator)
 
 
@@ -386,14 +398,25 @@ async def _async_remove_stale_fermentation_device_entities(
     coordinator: GrainfatherDataUpdateCoordinator,
 ) -> None:
     """Remove fermentation-device entities not present in the current snapshot."""
-    entity_registry = er.async_get(hass)
-    active_device_ids = {
-        str(device.device_id)
-        for device in coordinator.data.fermentation_devices
-        if device.device_id is not None
-    }
-    prefix = f"{entry.entry_id}_fermdevice_"
+    await _async_remove_stale_prefixed_entities(
+        hass,
+        entry,
+        f"{entry.entry_id}_fermdevice_",
+        {
+            str(device.device_id)
+            for device in coordinator.data.fermentation_devices
+            if device.device_id is not None
+        },
+    )
 
+
+async def _async_remove_stale_prefixed_entities(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    prefix: str,
+    active_ids: set[str],
+) -> None:
+    entity_registry = er.async_get(hass)
     for entity_entry in er.async_entries_for_config_entry(
         entity_registry, entry.entry_id
     ):
@@ -402,8 +425,7 @@ async def _async_remove_stale_fermentation_device_entities(
             continue
 
         is_active = any(
-            unique_id.startswith(f"{prefix}{device_id}_")
-            for device_id in active_device_ids
+            unique_id.startswith(f"{prefix}{active_id}_") for active_id in active_ids
         )
         if not is_active:
             entity_registry.async_remove(entity_entry.entity_id)
@@ -428,6 +450,11 @@ async def _async_remove_orphan_grainfather_devices(
         for device in coordinator.data.fermentation_devices
         if device.device_id is not None
     )
+    active_device_identifiers.update(
+        f"equipment_{profile.equipment_id}"
+        for profile in coordinator.data.brewing_equipment
+        if profile.equipment_id is not None
+    )
 
     for device_entry in dr.async_entries_for_config_entry(
         device_registry, entry.entry_id
@@ -439,6 +466,12 @@ async def _async_remove_orphan_grainfather_devices(
         }
         if not grainfather_identifiers:
             continue
+        # An empty equipment list may be a transient API failure; keep them.
+        if not coordinator.data.brewing_equipment and any(
+            identifier.startswith("equipment_")
+            for identifier in grainfather_identifiers
+        ):
+            continue
         if grainfather_identifiers.isdisjoint(active_device_identifiers):
             device_registry.async_remove_device(device_entry.id)
 
@@ -448,6 +481,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if coordinator is not None and coordinator.esp_mqtt_subscriber is not None:
         await coordinator.esp_mqtt_subscriber.async_stop()
         coordinator.esp_mqtt_subscriber = None
+    if coordinator is not None:
+        await coordinator.async_stop_equipment_mqtt()
 
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:

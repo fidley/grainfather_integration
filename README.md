@@ -195,6 +195,37 @@ for example `controller_transport`, `live_mqtt_connected`,
 (`mqtt_live` or `rest_history`). Live data counts as fresh for 180 s.
 REST polling keeps running, so the sensors still work when MQTT is unavailable.
 
+### Brewing Equipment (G40) — experimental
+
+The integration reads your brewing equipment profiles from `/api/2/equipment`
+and adds one **Brewing Equipment** device per profile, named after it:
+
+- *Equipment Profile* sensor: the profile name, with every field from the API
+  (volumes, losses, `controller_type_id`, `esp_chip_id`, …) as attributes.
+- *Brewing System*: the system type from `/api/system-equipment-profiles`,
+  linked through the profile's `system_equipment_profile_id` (for example
+  `60` = *Grainfather G40*). It is also shown as the device's model ID.
+- *Controller Chip ID* (diagnostic): the chip ID of the paired controller, if any.
+
+For now, only a **Grainfather G40** profile (`system_equipment_profile_id`
+`60`) with a chip ID gets a **Live MQTT** switch, **off by default**. Other
+systems, including the G70, which uses the same controller type, get no MQTT
+entities until they have been tested. While it is on, the integration subscribes to
+`devices/<chip_id>/#` on the Grainfather broker with your account and only
+reads: it never publishes anything to the controller. Two sensors show what
+arrives:
+
+- *MQTT Status*: `off`, `connecting`, `connected`, `subscribed` or `error`.
+  Attributes hold the latest payload of up to 8 topics (each shortened to
+  1500 characters), the message count and the last error.
+- *MQTT Last Message*: the topic of the most recent message, with its payload
+  as attributes.
+
+Each message also fires a `grainfather_mqtt_message` event (`chip_id`,
+`topic`, `payload`), which you can watch under **Developer Tools > Events**.
+The G40 message format is not known yet, so the values are shown raw. The
+controller may only publish while the Grainfather app is open.
+
 ### Using the New Sensors
 
 Show one brew session's metrics on an **Entities** card:
@@ -545,6 +576,9 @@ ingredient list.
   translations (`en`, `de`, `pl`, `sv`).
 - Partial Swedish translation (`sv.json`); missing texts fall back to English.
 - `iot_class` changed to `cloud_push`.
+- Experimental [brewing equipment](#brewing-equipment-g40--experimental)
+  discovery from `/api/2/equipment`, with an on-demand, read-only MQTT
+  subscription for equipment that has a controller chip ID (G40).
 - Entity IDs are always generated from the English entity names, regardless
   of the Home Assistant language; display names stay translated. Entity IDs
   generated in another language (for example `..._numer_warki`) are renamed

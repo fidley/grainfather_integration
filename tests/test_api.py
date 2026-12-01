@@ -12,10 +12,12 @@ from custom_components.grainfather.api import (
     parse_accessory_devices_payload,
     parse_account_payload,
     parse_batch_payload,
+    parse_brewing_equipment_payload,
     parse_fermentation_device_history_payload,
     parse_fermentation_device_history_points,
     parse_fermentation_devices_payload,
     parse_recipe_payload,
+    parse_system_equipment_profiles_payload,
     serialize_recipe_ingredients,
 )
 from custom_components.grainfather.const import (
@@ -273,6 +275,7 @@ def test_async_get_snapshot_fetches_recipe_only_when_embedded_is_insufficient() 
             self._base_url = "https://community.grainfather.com/api"
             self._access_token = "token"
             self._account = None
+            self._system_equipment_profiles = {}
             self.recipe_fetch_ids: list[int] = []
 
         async def async_get_brew_sessions(self) -> list[dict[str, Any]]:
@@ -355,6 +358,7 @@ def test_async_get_snapshot_recipe_fetch_failure_degrades_gracefully() -> None:
             self._base_url = "https://community.grainfather.com/api"
             self._access_token = "token"
             self._account = None
+            self._system_equipment_profiles = {}
 
         async def async_get_brew_sessions(self) -> list[dict[str, Any]]:
             return [{"id": 1, "status": 10, "recipe": {"id": 12, "name": "IPA"}}]
@@ -573,6 +577,7 @@ def test_async_get_brew_sessions_follows_pagination_and_sets_deleted_flag() -> N
             self._base_url = "https://community.grainfather.com/api"
             self._access_token = "token"
             self._account = None
+            self._system_equipment_profiles = {}
             self.calls: list[dict[str, int]] = []
 
         async def _request_json(
@@ -710,6 +715,7 @@ def test_async_get_fermentation_device_history_uses_expected_query_params() -> N
             self._base_url = "https://community.grainfather.com/api"
             self._access_token = "token"
             self._account = None
+            self._system_equipment_profiles = {}
             self.calls: list[dict[str, Any]] = []
 
         async def _request_json(
@@ -765,6 +771,7 @@ def test_async_get_snapshot_indexes_history_by_device_and_brew_session() -> None
             self._base_url = "https://community.grainfather.com/api"
             self._access_token = "token"
             self._account = None
+            self._system_equipment_profiles = {}
 
         async def async_get_brew_sessions(self) -> list[dict[str, Any]]:
             return [
@@ -841,6 +848,7 @@ def test_async_get_snapshot_preserves_style_from_summary_when_detail_omits_it() 
             self._base_url = "https://community.grainfather.com/api"
             self._access_token = "token"
             self._account = None
+            self._system_equipment_profiles = {}
 
         async def async_get_brew_sessions(self) -> list[dict[str, Any]]:
             return [
@@ -908,6 +916,7 @@ def test_async_set_fermentation_step_duration_updates_temperature_and_ramp_field
             self._base_url = "https://community.grainfather.com/api"
             self._access_token = "token"
             self._account = None
+            self._system_equipment_profiles = {}
 
         async def async_get_brew_session_detail(
             self, recipe_id: int, brew_session_id: int
@@ -977,6 +986,7 @@ def test_async_set_fermentation_step_duration_can_clear_finish_temperature() -> 
             self._base_url = "https://community.grainfather.com/api"
             self._access_token = "token"
             self._account = None
+            self._system_equipment_profiles = {}
 
         async def async_get_brew_session_detail(
             self, recipe_id: int, brew_session_id: int
@@ -1037,6 +1047,7 @@ def test_async_set_fermentation_steps_rejects_conditioning_status() -> None:
             self._base_url = "https://community.grainfather.com/api"
             self._access_token = "token"
             self._account = None
+            self._system_equipment_profiles = {}
 
         async def async_get_brew_session_detail(
             self, recipe_id: int, brew_session_id: int
@@ -1074,3 +1085,59 @@ def test_async_set_fermentation_steps_rejects_conditioning_status() -> None:
         raise AssertionError("Expected GrainfatherApiError")
     except GrainfatherApiError as err:
         assert "below conditioning" in str(err)
+
+
+def test_parse_brewing_equipment_payload_keeps_all_fields() -> None:
+    g40 = {
+        "id": 110537,
+        "name": "Grainfather-G40",
+        "brand": "Grainfather",
+        "controller_type_id": 15,
+        "equipment_profile_type_id": 10,
+        "system_equipment_profile_id": 60,
+        "particle_device_id": None,
+        "batch_size": 40,
+        "boil_volume": 46,
+        "deleted_at": None,
+        "esp_chip_id": "230036000f47313130333031",
+    }
+    profiles = parse_brewing_equipment_payload(
+        {
+            "rows": 3,
+            "data": [
+                g40,
+                {"id": 131122, "name": "No Sparge", "esp_chip_id": None},
+                {"id": 1, "name": "Gone", "deleted_at": "2026-01-01T00:00:00Z"},
+            ],
+        }
+    )
+
+    assert [profile.equipment_id for profile in profiles] == [110537, 131122]
+    assert profiles[0].esp_chip_id == "230036000f47313130333031"
+    assert profiles[0].controller_type_id == 15
+    assert profiles[0].batch_size == 40.0
+    assert profiles[0].raw_payload == g40
+    assert profiles[1].esp_chip_id is None
+    assert parse_brewing_equipment_payload(None) == ()
+
+
+def test_parse_system_equipment_profiles_indexes_catalog_by_id() -> None:
+    profiles = parse_system_equipment_profiles_payload(
+        [
+            {
+                "id": 60,
+                "name": "Grainfather G40",
+                "brand": "Grainfather",
+                "controller_type_id": 15,
+                "deleted_at": None,
+            },
+            {"id": 57, "name": "Grainfather G70", "controller_type_id": 15},
+            {"id": 99, "name": "Removed", "deleted_at": "2026-01-01T00:00:00Z"},
+            {"name": "No ID"},
+        ]
+    )
+
+    assert set(profiles) == {60, 57}
+    assert profiles[60].name == "Grainfather G40"
+    assert profiles[60].controller_type_id == 15
+    assert parse_system_equipment_profiles_payload({"oops": 1}) == {}

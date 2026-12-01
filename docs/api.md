@@ -380,6 +380,44 @@ Returns the unit systems as a JSON array _(verified live)_:
 | `10` | `Metric`      |
 | `20` | `US Standard` |
 
+### `GET /2/equipment`
+
+Returns the user's brewing equipment profiles _(verified live)_ as
+`{"rows": <count>, "data": [ ... ]}`. Each item has the equipment-profile
+fields (volumes, losses, `batch_size`, `efficiency`, …) plus:
+
+| Field | Meaning |
+|---|---|
+| `controller_type_id` | Controller type; `15` was observed for a G40 |
+| `esp_chip_id` | Chip ID of the paired Wi-Fi controller, or `null`. A G40 reported a 24-hex-character ID, unlike the `prd-WFC-…` IDs of GF30 controllers |
+| `particle_device_id` | Legacy Particle controller ID, `null` for a G40 |
+| `deleted_at` | Set for deleted profiles; the integration ignores those |
+
+| `system_equipment_profile_id` | ID in `/system-equipment-profiles`, e.g. `60` = Grainfather G40 |
+
+The integration uses `esp_chip_id` for the read-only MQTT subscription
+`devices/<esp_chip_id>/#` on demand, only for G40 profiles
+(`system_equipment_profile_id` `60`).
+
+### `GET /system-equipment-profiles`
+
+Returns the catalog of predefined brewing systems as a JSON array
+_(verified live, 66 entries)_. Items have the equipment-profile fields plus
+`brand`, `brand_id`, `profile_brand`, `image` and `is_public`. A user's
+equipment links to it through `system_equipment_profile_id`. Selected entries:
+
+| `id` | `name` | `controller_type_id` |
+|---|---|---|
+| `60` | Grainfather G40 | `15` |
+| `57` | Grainfather G70 | `15` |
+| `66` | Grainfather G70v2 | `15` |
+| `61` | Grainfather S40 | `40` |
+| `1`, `59`, `64`, `65` | Grainfather G30 (Bluetooth / v3) | `20` |
+| `3`, `4` | Grainfather G30 (Manual) | `30` |
+
+Third-party systems use controller types `10` and `40`. The catalog is static,
+so the integration fetches it once and caches it.
+
 ### Endpoints that returned `404`
 
 These paths returned `404` in live testing:

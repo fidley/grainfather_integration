@@ -6,7 +6,12 @@ DOMAIN = "grainfather"
 DEVICE_MANUFACTURER = "fidley"
 MODEL_BREW_SESSION = "Brew Session"
 MODEL_FERMENTATION_DEVICE = "Fermentation Device"
-PLATFORMS = ["sensor", "binary_sensor", "button", "select"]
+MODEL_BREWING_EQUIPMENT = "Brewing Equipment"
+
+# /system-equipment-profiles ID of the Grainfather G40. Live MQTT is only offered
+# for equipment linked to it (G70 shares the controller type but is untested).
+SYSTEM_EQUIPMENT_PROFILE_G40 = 60
+PLATFORMS = ["sensor", "binary_sensor", "button", "select", "switch"]
 
 CONF_EMAIL = "email"
 CONF_PASSWORD = "password"

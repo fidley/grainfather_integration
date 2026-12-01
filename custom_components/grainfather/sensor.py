@@ -42,6 +42,7 @@ from .const import (
 from .coordinator import GrainfatherDataUpdateCoordinator
 from .density import sg_to_plato
 from .entity_ids import EnglishEntityIdMixin
+from .equipment import build_equipment_sensors
 from .esp_runtime import controller_operating_state, event_age_seconds, event_is_fresh
 from .history_importer import batch_statistic_id
 
@@ -886,6 +887,7 @@ def _build_sensor_entities(
                     )
                 )
 
+    entities.extend(build_equipment_sensors(coordinator, entry, known_unique_ids))
     return entities
 
 

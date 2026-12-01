@@ -307,6 +307,8 @@ device settings, alerts and Wi-Fi details. The card can turn on *Live MQTT* and
 Heating needs a second press on **HEAT** to turn on, and rapid ▲/▼ presses are
 sent as one command.
 
+![G40 card with current and target temperature, timer, controller buttons, linked brew session and device settings](docs/images/g40_card.png)
+
 The current brew step is highlighted (▶, earlier steps ✓). The G40's own stage
 data is not decoded yet, so the card estimates it: *Boil* when the controller
 target is at boil temperature, otherwise the first mash step with the same
@@ -650,6 +652,13 @@ The **Recipe & Metrics** view shows rounded values and units in the recipe
 ingredient list.
 
 ![Example recipe with rounded metrics and ingredient amounts in kg and g](docs/images/recipe_metrics.png)
+
+### G40 Card (experimental)
+
+The [G40 card](#g40-card) mirrors the G40 controller and shows the linked
+brew session and device settings.
+
+![G40 card with current and target temperature, timer, controller buttons, linked brew session and device settings](docs/images/g40_card.png)
 
 ## Current Limitations
 

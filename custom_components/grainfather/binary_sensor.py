@@ -14,6 +14,7 @@ from .api import (
 )
 from .const import DOMAIN
 from .coordinator import GrainfatherDataUpdateCoordinator
+from .equipment import build_equipment_binary_sensors
 from .sensor import _ferm_device_info
 
 
@@ -77,7 +78,9 @@ def _build_binary_entities(
     entry: ConfigEntry,
     known_unique_ids: set[str],
 ) -> list[BinarySensorEntity]:
-    entities: list[BinarySensorEntity] = []
+    entities: list[BinarySensorEntity] = build_equipment_binary_sensors(
+        coordinator, entry, known_unique_ids
+    )
     for device in coordinator.data.fermentation_devices:
         if device.device_id is None or not device.esp_chip_id:
             continue

@@ -58,6 +58,10 @@ SERVICE_ADJUST_CURRENT_STEP_TEMPERATURE = "adjust_current_step_temperature"
 SERVICE_ADJUST_CURRENT_STEP_DURATION = "adjust_current_step_duration"
 SERVICE_ADVANCE_TO_NEXT_FERMENTATION_STEP = "advance_to_next_fermentation_step"
 SERVICE_SET_CONTROLLER_TARGET_TEMPERATURE = "set_controller_target_temperature"
+SERVICE_G40_COMMAND = "g40_command"
+CONF_EQUIPMENT_ID = "equipment_id"
+CONF_ACTION = "action"
+CONF_VALUE = "value"
 
 BREW_SESSION_STATUS_MAP = {
     "planning": 5,

@@ -223,8 +223,86 @@ arrives:
 
 Each message also fires a `grainfather_mqtt_message` event (`chip_id`,
 `topic`, `payload`), which you can watch under **Developer Tools > Events**.
-The G40 message format is not known yet, so the values are shown raw. The
-controller may only publish while the Grainfather app is open.
+From the latest `events` message the G40 also gets decoded, read-only entities:
+*Current Temperature*, *Target Temperature*, *Temperature Probe 1/2*,
+*Control Mode* (`temperature` / `power`), *Heating Power*, *Power Setting*,
+*Timer Start*, *Timer End*, *Timer Duration*, the binary sensors *Heating*,
+*Pump* and *Timer Active*, and diagnostics for boil temperature, firmware,
+Wi-Fi signal and network. *Last App Command* shows the last command another
+client (such as the app) sent, decoded in its attributes, for example
+`T26.00` (target temperature), `L1` / `L2` (temperature / power mode), `O10`
+(power 10 %), `H1` / `P1` (heating / pump on), `VT65` (65-minute timer) and
+`Wpause` / `Wplay` / `Wstop`. The decoding comes
+from live captures and is not official; see [docs/api.md](docs/api.md#g40-mqtt-messages-observed).
+The controller may only publish while the Grainfather app is open.
+
+#### Controlling the G40
+
+A G40 also gets a **Remote Control** switch, **off by default**. While it and
+*Live MQTT* are on, `grainfather.g40_command` sends one command to the G40,
+like the buttons in the Grainfather app:
+
+| `action` | `value` | Command |
+|---|---|---|
+| `set_target_temperature` | 0–105 (°C) | `T66.50` |
+| `pump_on` / `pump_off` | | `P1` / `P0` |
+| `heat_on` / `heat_off` | | `H1` / `H0` |
+| `set_control_mode` | `temperature` / `power` | `L1` / `L2` |
+| `set_power` | 0–100 (%) | `O10` |
+| `set_timer` | 1–999 (minutes) | `VT65` |
+| `timer_pause` / `timer_resume` / `timer_cancel` | | `Wpause` / `Wplay` / `Wstop` |
+| `confirm` | | `D` (*SET*) |
+
+```yaml
+action: grainfather.g40_command
+data:
+  equipment_id: 110537
+  action: set_target_temperature
+  value: 66.5
+```
+
+Starting recipes, skipping stages and cancelling a session are not supported.
+A command is sent once; the G40 confirms it only in its next event, which can
+take a few minutes.
+
+### G40 Card
+
+`custom:grainfather-g40-card` shows the G40 like the Grainfather app: current
+and target temperature, timer countdown, heat bar, and the **PUMP**, **▲**,
+**SET**, **▼** and **HEAT** buttons, plus control mode and timer controls.
+Below it shows the brew session with its mash steps and boil, but only when
+the G40 itself reports that session (the `sId` in its events matches the brew
+session ID); otherwise it shows that no session is linked. Then come the
+device settings, alerts and Wi-Fi details. The card can turn on *Live MQTT* and
+*Remote Control* for you; the buttons stay disabled until both are on.
+Heating needs a second press on **HEAT** to turn on, and rapid ▲/▼ presses are
+sent as one command.
+
+The current brew step is highlighted (▶, earlier steps ✓). The G40's own stage
+data is not decoded yet, so the card estimates it: *Boil* when the controller
+target is at boil temperature, otherwise the first mash step with the same
+temperature as the target. Without a match nothing is highlighted.
+
+Everything except the controller panel can be hidden in the visual editor:
+
+| Option | Shows |
+|---|---|
+| `show_header` | Device name and Wi-Fi/MQTT status |
+| `show_controls` | Control mode, timer and remote control buttons |
+| `show_session` | Linked brew session and its steps |
+| `show_settings` | Control mode, units, calibration, boil temperature, buzzer |
+| `show_alerts` | Enabled controller alerts |
+| `show_about` | Firmware, IP, MAC and Wi-Fi details |
+
+```yaml
+type: custom:grainfather-g40-card
+device: <the Grainfather-G40 device>
+show_settings: false
+show_about: false
+```
+
+The settings and alerts labels other than control mode, units and boil
+temperature are inferred from the app and may be wrong.
 
 ### Using the New Sensors
 
@@ -577,8 +655,9 @@ ingredient list.
 - Partial Swedish translation (`sv.json`); missing texts fall back to English.
 - `iot_class` changed to `cloud_push`.
 - Experimental [brewing equipment](#brewing-equipment-g40--experimental)
-  discovery from `/api/2/equipment`, with an on-demand, read-only MQTT
-  subscription for equipment that has a controller chip ID (G40).
+  discovery from `/api/2/equipment`, with an on-demand MQTT subscription for
+  a G40, decoded G40 sensors, the `grainfather.g40_command` service behind an
+  off-by-default *Remote Control* switch, and the new G40 card.
 - Entity IDs are always generated from the English entity names, regardless
   of the Home Assistant language; display names stay translated. Entity IDs
   generated in another language (for example `..._numer_warki`) are renamed

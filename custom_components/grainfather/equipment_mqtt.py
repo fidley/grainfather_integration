@@ -1,8 +1,9 @@
-"""Passive, read-only MQTT subscriber for Grainfather brewing equipment (G40).
+"""MQTT subscriber for Grainfather brewing equipment (G40).
 
-Unlike the GF30 subscriber this client never publishes: no telemetry keepalive
-and no commands. It subscribes to ``devices/<chip_id>/#`` and keeps the latest
-raw payload per topic so it can be inspected in Home Assistant.
+It subscribes to ``devices/<chip_id>/#`` and keeps the latest raw payload per
+topic. It publishes nothing on its own; ``async_send_command`` only sends
+command text built by ``g40.build_command`` from a closed list of actions,
+when the user explicitly requests it.
 """
 
 from __future__ import annotations
@@ -24,11 +25,14 @@ from .esp_mqtt import (
     GrainfatherMqttEndpoint,
     _build_connect_packet,
     _build_subscribe_packet,
+    _encode_remaining_length,
+    _encode_utf8,
     _parse_publish_packet,
     _parse_suback_packet,
     _read_packet,
 )
 from .esp_runtime import device_topic, mqtt_credentials
+from .g40 import G40_ACTIONS, build_command
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -54,6 +58,14 @@ class GrainfatherRawMqttState:
     last_message_at: datetime | None = None
     message_count: int = 0
     messages: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Full, untruncated copies used for parsing.
+    last_event: dict[str, Any] | None = None
+    last_event_at: datetime | None = None
+    last_command: str | None = None
+    last_command_at: datetime | None = None
+    sent_command: str | None = None
+    sent_command_at: datetime | None = None
+    sent_command_count: int = 0
 
     @property
     def status(self) -> str:
@@ -99,6 +111,8 @@ class GrainfatherRawMqttSubscriber:
         self._endpoints = endpoints
         self._client_id = f"ha-gf-ro-{secrets.token_hex(4)}"
         self._task: asyncio.Task[None] | None = None
+        self._writer: asyncio.StreamWriter | None = None
+        self._write_lock = asyncio.Lock()
         self.state = GrainfatherRawMqttState(chip_id=self._chip_id)
 
     @property
@@ -180,6 +194,7 @@ class GrainfatherRawMqttSubscriber:
                 raise ConnectionError(f"MQTT subscription rejected: {codes}")
             self.state.subscribed = True
             self.state.last_error = None
+            self._writer = writer
             self._on_update()
             _LOGGER.info("Grainfather raw MQTT subscribed to %s", self._topic)
 
@@ -196,9 +211,31 @@ class GrainfatherRawMqttSubscriber:
                     )
                 await self._handle_packet(writer, *packet)
         finally:
+            if self._writer is writer:
+                self._writer = None
             writer.close()
             with suppress(Exception):
                 await writer.wait_closed()
+
+    async def async_send_command(self, action: str, value: Any = None) -> str:
+        """Publish one allowed G40 action; returns the command text sent."""
+        if action not in G40_ACTIONS:
+            raise ValueError(f"Unsupported G40 action: {action}")
+        command = build_command(action, value)
+        writer = self._writer
+        if writer is None or not self.state.subscribed:
+            raise ConnectionError("G40 MQTT is not connected")
+        topic = f"{device_topic(self._chip_id)}command"
+        body = _encode_utf8(topic) + command.encode("utf-8")
+        async with self._write_lock:
+            writer.write(b"\x30" + _encode_remaining_length(len(body)) + body)
+            await writer.drain()
+        self.state.sent_command = command
+        self.state.sent_command_at = datetime.now(UTC)
+        self.state.sent_command_count += 1
+        _LOGGER.debug("Sent G40 command %s to %s", command, topic)
+        self._on_update()
+        return command
 
     async def _handle_packet(
         self, writer: asyncio.StreamWriter, packet_type: int, flags: int, body: bytes
@@ -225,6 +262,15 @@ class GrainfatherRawMqttSubscriber:
             )
             state.messages.pop(oldest)
         state.messages[suffix] = {"received_at": now.isoformat(), "payload": value}
+        if suffix == "events":
+            with suppress(ValueError):
+                event = json.loads(payload.decode("utf-8", errors="replace"))
+                if isinstance(event, dict):
+                    state.last_event = event
+                    state.last_event_at = now
+        elif suffix == "command":
+            state.last_command = payload.decode("utf-8", errors="replace").strip()
+            state.last_command_at = now
         state.last_topic = suffix
         state.last_message_at = now
         state.message_count += 1

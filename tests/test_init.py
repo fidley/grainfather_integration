@@ -1,7 +1,9 @@
 from dataclasses import replace
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, call, patch
 
 import pytest
+import voluptuous as vol
 from homeassistant.config_entries import ConfigEntryDisabler
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.exceptions import HomeAssistantError
@@ -646,6 +648,7 @@ class _FakeRawSubscriber:
         self.running = False
         self.state = GrainfatherRawMqttState(chip_id=chip_id)
         self.async_stop = AsyncMock(side_effect=self._stop)
+        self.async_send_command = AsyncMock(return_value="P1")
         _FakeRawSubscriber.instances.append(self)
 
     def start(self) -> None:
@@ -750,6 +753,77 @@ async def test_brewing_equipment_is_discovered_and_mqtt_is_on_demand(hass) -> No
         assert status.attributes["messages"] == {
             "status": {"received_at": "t", "payload": 1}
         }
+
+        temperature_id = _entity_id(hass, "sensor", f"{prefix}_g40_temperature")
+        heating_id = _entity_id(hass, "binary_sensor", f"{prefix}_g40_heating")
+        # Stays available (unknown) so the card can read its attributes.
+        assert hass.states.get(temperature_id).state == "unknown"
+        subscriber.state.last_event = {
+            "data": {"t": 15.42, "tT": 26, "hS": 1, "cM": 2},
+            "settings": {"u": 1},
+        }
+        subscriber.state.last_event_at = datetime.now(UTC)
+        subscriber.state.last_command = "L2"
+        subscriber.on_update()
+        await hass.async_block_till_done()
+        temperature = hass.states.get(temperature_id)
+        assert temperature.state == "15.42"
+        assert temperature.attributes["unit_of_measurement"] == "°C"
+        assert hass.states.get(
+            _entity_id(hass, "sensor", f"{prefix}_g40_target_temperature")
+        ).state == "26.0"
+        assert hass.states.get(
+            _entity_id(hass, "sensor", f"{prefix}_g40_control_mode")
+        ).state == "power"
+        assert hass.states.get(heating_id).state == "on"
+        command = hass.states.get(
+            _entity_id(hass, "sensor", f"{prefix}_g40_last_command")
+        )
+        assert command.state == "L2"
+        assert command.attributes["action"] == "set_control_mode"
+        assert command.attributes["equipment_id"] == 110537
+
+        control_id = _entity_id(hass, "switch", f"{prefix}_control")
+        assert hass.states.get(control_id).state == "off"
+        g40_command = {"equipment_id": 110537, "action": "pump_on"}
+        with pytest.raises(HomeAssistantError, match="Remote control is off"):
+            await hass.services.async_call(
+                DOMAIN, "g40_command", g40_command, blocking=True
+            )
+        subscriber.async_send_command.assert_not_awaited()
+
+        await hass.services.async_call(
+            "switch", "turn_on", {"entity_id": control_id}, blocking=True
+        )
+        assert hass.states.get(control_id).state == "on"
+        await hass.services.async_call(
+            DOMAIN, "g40_command", g40_command, blocking=True
+        )
+        subscriber.async_send_command.assert_awaited_once_with("pump_on", None)
+        await hass.services.async_call(
+            DOMAIN,
+            "g40_command",
+            {**g40_command, "action": "set_target_temperature", "value": "66.5"},
+            blocking=True,
+        )
+        subscriber.async_send_command.assert_awaited_with(
+            "set_target_temperature", 66.5
+        )
+        with pytest.raises(vol.Invalid):
+            await hass.services.async_call(
+                DOMAIN,
+                "g40_command",
+                {"equipment_id": 110537, "action": "start_recipe"},
+                blocking=True,
+            )
+        # Commands are only accepted for a G40, not other equipment.
+        with pytest.raises(HomeAssistantError):
+            await hass.services.async_call(
+                DOMAIN,
+                "g40_command",
+                {"equipment_id": 777, "action": "pump_on"},
+                blocking=True,
+            )
 
         await hass.services.async_call(
             "switch", "turn_off", {"entity_id": switch_id}, blocking=True

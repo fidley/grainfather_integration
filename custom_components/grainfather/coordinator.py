@@ -25,6 +25,7 @@ from .const import (
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     POLL_BOOST_SECONDS,
+    SYSTEM_EQUIPMENT_PROFILE_G40,
 )
 from .equipment_mqtt import GrainfatherRawMqttSubscriber
 from .esp_mqtt import GrainfatherEspMqttSubscriber
@@ -70,8 +71,38 @@ class GrainfatherDataUpdateCoordinator(DataUpdateCoordinator[GrainfatherSnapshot
         self.entry = entry
         self.esp_runtime = GrainfatherEspRuntimeStore()
         self.esp_mqtt_subscriber: GrainfatherEspMqttSubscriber | None = None
-        # On-demand, read-only MQTT for brewing equipment, keyed by chip ID.
+        # On-demand MQTT for brewing equipment, keyed by chip ID.
         self.equipment_mqtt: dict[str, GrainfatherRawMqttSubscriber] = {}
+        # Equipment IDs whose "Remote Control" switch is on.
+        self.g40_control_enabled: set[int] = set()
+
+    async def async_send_g40_command(
+        self, equipment_id: int, action: str, value: Any = None
+    ) -> str:
+        """Send one allowed action to a G40, if remote control is enabled."""
+        profile = next(
+            (
+                item
+                for item in self.data.brewing_equipment
+                if item.equipment_id == equipment_id
+            ),
+            None,
+        )
+        if profile is None:
+            raise HomeAssistantError(f"Brewing equipment {equipment_id} not found")
+        if profile.system_equipment_profile_id != SYSTEM_EQUIPMENT_PROFILE_G40:
+            raise HomeAssistantError("Commands are only supported for a G40")
+        if equipment_id not in self.g40_control_enabled:
+            raise HomeAssistantError(
+                "Remote control is off; turn on the G40 Remote Control switch"
+            )
+        subscriber = self.equipment_mqtt.get(profile.esp_chip_id or "")
+        if subscriber is None or not subscriber.running:
+            raise HomeAssistantError("Turn on Live MQTT for this G40 first")
+        try:
+            return await subscriber.async_send_command(action, value)
+        except (ConnectionError, ValueError) as err:
+            raise HomeAssistantError(str(err)) from err
 
     def async_start_equipment_mqtt(self, chip_id: str) -> GrainfatherRawMqttSubscriber:
         """Start (or return) the passive MQTT subscriber for a chip."""

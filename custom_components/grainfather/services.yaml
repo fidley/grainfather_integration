@@ -210,3 +210,48 @@ set_controller_target_temperature:
       example: true
       selector:
         boolean:
+
+g40_command:
+  name: Send a command to a G40
+  description: >-
+    Sends one controller command to a Grainfather G40 over MQTT, like the
+    buttons in the Grainfather app. Requires Live MQTT and the Remote Control
+    switch of that G40 to be on. Starting recipes and skipping stages are not
+    supported. The command is sent once; the result shows in the next event.
+  fields:
+    entry_id:
+      name: Entry ID
+      description: Optional config entry ID when multiple Grainfather accounts are configured.
+      example: abc123def456
+    equipment_id:
+      name: Equipment ID
+      description: Grainfather equipment profile ID of the G40.
+      required: true
+      example: 110537
+    action:
+      name: Action
+      description: The command to send.
+      required: true
+      example: pump_on
+      selector:
+        select:
+          options:
+            - set_target_temperature
+            - pump_on
+            - pump_off
+            - heat_on
+            - heat_off
+            - set_control_mode
+            - set_power
+            - set_timer
+            - timer_pause
+            - timer_resume
+            - timer_cancel
+            - confirm
+    value:
+      name: Value
+      description: >-
+        Target temperature in °C (0–105) for set_target_temperature, power in %
+        (0–100) for set_power, minutes (1–999) for set_timer, or "temperature" /
+        "power" for set_control_mode.
+      example: 66.5

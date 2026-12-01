@@ -29,12 +29,14 @@ async def async_setup_entry(
         for profile in coordinator.data.brewing_equipment:
             if profile.equipment_id is None or not supports_live_mqtt(profile):
                 continue
-            entity = GrainfatherEquipmentMqttSwitch(
-                coordinator, entry, profile.equipment_id
-            )
-            if entity.unique_id not in known_unique_ids:
-                known_unique_ids.add(entity.unique_id)
-                entities.append(entity)
+            for cls in (
+                GrainfatherEquipmentMqttSwitch,
+                GrainfatherG40RemoteControlSwitch,
+            ):
+                entity = cls(coordinator, entry, profile.equipment_id)
+                if entity.unique_id not in known_unique_ids:
+                    known_unique_ids.add(entity.unique_id)
+                    entities.append(entity)
         return entities
 
     async_add_entities(_build())
@@ -114,3 +116,35 @@ class GrainfatherEquipmentMqttSwitch(
         if self._chip_id:
             await self.coordinator.async_stop_equipment_mqtt(self._chip_id)
             self._chip_id = None
+
+
+class GrainfatherG40RemoteControlSwitch(
+    GrainfatherEquipmentEntity, SwitchEntity, RestoreEntity
+):
+    """Allow Home Assistant to send commands to the G40. Off by default."""
+
+    _attr_icon = "mdi:remote"
+
+    def __init__(self, coordinator, entry, equipment_id: int) -> None:
+        super().__init__(coordinator, entry, equipment_id, "control", "Remote Control")
+
+    @property
+    def is_on(self) -> bool:
+        return self._equipment_id in self.coordinator.g40_control_enabled
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        if (last := await self.async_get_last_state()) and last.state == STATE_ON:
+            self.coordinator.g40_control_enabled.add(self._equipment_id)
+
+    async def async_will_remove_from_hass(self) -> None:
+        self.coordinator.g40_control_enabled.discard(self._equipment_id)
+        await super().async_will_remove_from_hass()
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        self.coordinator.g40_control_enabled.add(self._equipment_id)
+        self.coordinator.async_update_listeners()
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        self.coordinator.g40_control_enabled.discard(self._equipment_id)
+        self.coordinator.async_update_listeners()

@@ -24,12 +24,14 @@ from .api import (
     brew_session_unique_fragment,
 )
 from .const import (
+    CONF_ACTION,
     CONF_BREW_SESSION_ID,
     CONF_CONFIRM,
     CONF_DEVICE_ID,
     CONF_DURATION_MINUTES,
     CONF_EMAIL,
     CONF_ENTRY_ID,
+    CONF_EQUIPMENT_ID,
     CONF_FERMENTATION_STEPS,
     CONF_FINISH_TEMPERATURE,
     CONF_IS_RAMP_STEP,
@@ -38,11 +40,13 @@ from .const import (
     CONF_STATUS,
     CONF_STEP_INDEX,
     CONF_TEMPERATURE,
+    CONF_VALUE,
     DOMAIN,
     SERVICE_ADJUST_CURRENT_STEP_DURATION,
     SERVICE_ADJUST_CURRENT_STEP_TEMPERATURE,
     SERVICE_ADVANCE_TO_NEXT_FERMENTATION_STEP,
     SERVICE_CLEAR_FERMENTATION_STEP_FINISH_TEMPERATURE,
+    SERVICE_G40_COMMAND,
     SERVICE_SET_BREW_SESSION_STATUS,
     SERVICE_SET_CONTROLLER_TARGET_TEMPERATURE,
     SERVICE_SET_FERMENTATION_STEP_DURATION,
@@ -52,6 +56,7 @@ from .const import (
 from .coordinator import GrainfatherDataUpdateCoordinator
 from .entity_ids import async_migrate_localized_entity_ids
 from .esp_mqtt import GrainfatherEspMqttSubscriber
+from .g40 import G40_ACTIONS
 from .history_importer import GrainfatherHistoryImporter
 
 _CARD_DIRECTORY = Path(__file__).parent / "www"
@@ -62,6 +67,7 @@ _CARD_FILES = (
     "grainfather-brew-collection-card.js",
     "grainfather-fermentation-device-card.js",
     "grainfather-gf30-control-card.js",
+    "grainfather-g40-card.js",
 )
 _CARD_RESOURCES_KEY = f"{__name__}_card_registered"
 
@@ -157,6 +163,15 @@ ADVANCE_TO_NEXT_FERMENTATION_STEP_SCHEMA = vol.Schema(
         vol.Optional(CONF_ENTRY_ID): cv.string,
         vol.Optional(CONF_BREW_SESSION_ID): vol.Coerce(int),
         vol.Optional(CONF_RECIPE_ID): vol.Coerce(int),
+    }
+)
+
+G40_COMMAND_SCHEMA = vol.Schema(
+    {
+        vol.Optional(CONF_ENTRY_ID): cv.string,
+        vol.Required(CONF_EQUIPMENT_ID): vol.Coerce(int),
+        vol.Required(CONF_ACTION): vol.In(G40_ACTIONS),
+        vol.Optional(CONF_VALUE): vol.Any(None, vol.Coerce(float), cv.string),
     }
 )
 
@@ -497,6 +512,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             hass.services.async_remove(
                 DOMAIN, SERVICE_SET_CONTROLLER_TARGET_TEMPERATURE
             )
+            hass.services.async_remove(DOMAIN, SERVICE_G40_COMMAND)
             hass.services.async_remove(DOMAIN, SERVICE_SET_FERMENTATION_STEPS)
             hass.services.async_remove(DOMAIN, SERVICE_SET_FERMENTATION_STEP_DURATION)
             hass.services.async_remove(
@@ -506,6 +522,43 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 def _async_register_services(hass: HomeAssistant) -> None:
+    if not hass.services.has_service(DOMAIN, SERVICE_G40_COMMAND):
+
+        async def async_handle_g40_command(service_call) -> None:
+            equipment_id = int(service_call.data[CONF_EQUIPMENT_ID])
+            entry_id = service_call.data.get(CONF_ENTRY_ID)
+            candidates = (
+                [_get_coordinator(hass, entry_id)]
+                if entry_id
+                else list(hass.data.get(DOMAIN, {}).values())
+            )
+            owners = [
+                coordinator
+                for coordinator in candidates
+                if any(
+                    item.equipment_id == equipment_id
+                    for item in coordinator.data.brewing_equipment
+                )
+            ]
+            if not owners:
+                raise HomeAssistantError(f"Brewing equipment {equipment_id} not found")
+            if len(owners) > 1:
+                raise HomeAssistantError(
+                    f"Brewing equipment {equipment_id} is ambiguous; specify entry_id"
+                )
+            await owners[0].async_send_g40_command(
+                equipment_id,
+                service_call.data[CONF_ACTION],
+                service_call.data.get(CONF_VALUE),
+            )
+
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_G40_COMMAND,
+            async_handle_g40_command,
+            schema=G40_COMMAND_SCHEMA,
+        )
+
     if not hass.services.has_service(DOMAIN, SERVICE_SET_CONTROLLER_TARGET_TEMPERATURE):
 
         async def async_handle_set_controller_target_temperature(

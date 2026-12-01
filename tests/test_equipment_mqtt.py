@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from custom_components.grainfather.equipment_mqtt import (
     MAX_PAYLOAD_CHARS,
     MAX_TOPICS,
@@ -75,3 +77,25 @@ def test_payloads_and_topics_are_bounded() -> None:
     assert len(subscriber.state.messages) == MAX_TOPICS
     assert "topic0" not in subscriber.state.messages
     assert subscriber.state.last_topic == f"topic{MAX_TOPICS + 1}"
+
+
+async def test_send_command_publishes_only_built_commands() -> None:
+    subscriber = _subscriber()
+    with pytest.raises(ConnectionError):
+        await subscriber.async_send_command("pump_on")
+
+    writer = _Writer()
+    subscriber._writer = writer
+    subscriber.state.subscribed = True
+    with pytest.raises(ValueError):
+        await subscriber.async_send_command("start_recipe", "1448261")
+    assert writer.written == []
+
+    sent = await subscriber.async_send_command("set_target_temperature", 66.5)
+
+    topic = f"devices/{CHIP}/command".encode()
+    body = len(topic).to_bytes(2, "big") + topic + b"T66.50"
+    assert sent == "T66.50"
+    assert writer.written == [b"\x30" + bytes([len(body)]) + body]
+    assert subscriber.state.sent_command == "T66.50"
+    assert subscriber.state.sent_command_count == 1

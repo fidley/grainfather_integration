@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from homeassistant.components.binary_sensor import BinarySensorEntity
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.helpers.device_registry import DeviceEntryType
@@ -19,6 +20,14 @@ from .const import (
 )
 from .coordinator import GrainfatherDataUpdateCoordinator
 from .equipment_mqtt import GrainfatherRawMqttState
+from .g40 import (
+    G40_BINARY_SENSORS,
+    G40_SENSORS,
+    G40BinarySensorDescription,
+    G40SensorDescription,
+    describe_command,
+    temperature_unit,
+)
 
 
 def supports_live_mqtt(profile: GrainfatherBrewingEquipment) -> bool:
@@ -60,8 +69,22 @@ class GrainfatherEquipmentEntity(CoordinatorEntity[GrainfatherDataUpdateCoordina
     ) -> None:
         super().__init__(coordinator)
         self._equipment_id = equipment_id
+        self._key = key
         self._attr_name = name
         self._attr_unique_id = f"{entry.entry_id}_equipment_{equipment_id}_{key}"
+
+    def _extra_attributes(self) -> dict[str, Any] | None:
+        return None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        # Fixed keys let the dashboard card find each entity of a device.
+        return {
+            **(self._extra_attributes() or {}),
+            "grainfather_entity_type": "brewing_equipment",
+            "grainfather_measurement": self._key,
+            "equipment_id": self._equipment_id,
+        }
 
     @property
     def profile(self) -> GrainfatherBrewingEquipment | None:
@@ -113,8 +136,7 @@ class GrainfatherEquipmentProfileSensor(GrainfatherEquipmentEntity, SensorEntity
         profile = self.profile
         return profile.name if profile else None
 
-    @property
-    def extra_state_attributes(self) -> dict[str, Any] | None:
+    def _extra_attributes(self) -> dict[str, Any] | None:
         profile = self.profile
         if profile is None:
             return None
@@ -145,8 +167,7 @@ class GrainfatherEquipmentSystemSensor(GrainfatherEquipmentEntity, SensorEntity)
         system_profile = self.system_profile
         return system_profile.name if system_profile else None
 
-    @property
-    def extra_state_attributes(self) -> dict[str, Any] | None:
+    def _extra_attributes(self) -> dict[str, Any] | None:
         system_profile = self.system_profile
         if system_profile is None:
             return None
@@ -166,8 +187,7 @@ class GrainfatherEquipmentChipIdSensor(GrainfatherEquipmentEntity, SensorEntity)
         profile = self.profile
         return profile.esp_chip_id if profile else None
 
-    @property
-    def extra_state_attributes(self) -> dict[str, Any] | None:
+    def _extra_attributes(self) -> dict[str, Any] | None:
         profile = self.profile
         if profile is None:
             return None
@@ -188,8 +208,7 @@ class GrainfatherEquipmentMqttStatusSensor(GrainfatherEquipmentEntity, SensorEnt
         state = self._mqtt_state()
         return "off" if state is None else state.status
 
-    @property
-    def extra_state_attributes(self) -> dict[str, Any] | None:
+    def _extra_attributes(self) -> dict[str, Any] | None:
         state = self._mqtt_state()
         if state is None:
             return None
@@ -203,6 +222,16 @@ class GrainfatherEquipmentMqttStatusSensor(GrainfatherEquipmentEntity, SensorEnt
             ),
             "message_count": state.message_count,
             "messages": state.messages,
+            "last_event": state.last_event,
+            "last_event_at": (
+                state.last_event_at.isoformat() if state.last_event_at else None
+            ),
+            "last_command": state.last_command,
+            "sent_command": state.sent_command,
+            "sent_command_at": (
+                state.sent_command_at.isoformat() if state.sent_command_at else None
+            ),
+            "sent_command_count": state.sent_command_count,
         }
 
 
@@ -221,8 +250,7 @@ class GrainfatherEquipmentMqttLastMessageSensor(
         state = self._mqtt_state()
         return state.last_topic if state else None
 
-    @property
-    def extra_state_attributes(self) -> dict[str, Any] | None:
+    def _extra_attributes(self) -> dict[str, Any] | None:
         state = self._mqtt_state()
         if state is None or state.last_topic is None:
             return None
@@ -231,6 +259,101 @@ class GrainfatherEquipmentMqttLastMessageSensor(
             "topic": state.last_topic,
             "received_at": message.get("received_at"),
             "payload": message.get("payload"),
+        }
+
+
+class GrainfatherG40Entity(GrainfatherEquipmentEntity):
+    """Value decoded from the latest G40 MQTT event."""
+
+    def _event(self) -> dict[str, Any] | None:
+        state = self._mqtt_state()
+        return state.last_event if state else None
+
+    def _extra_attributes(self) -> dict[str, Any] | None:
+        state = self._mqtt_state()
+        if state is None or state.last_event_at is None:
+            return None
+        return {"received_at": state.last_event_at.isoformat()}
+
+
+class GrainfatherG40Sensor(GrainfatherG40Entity, SensorEntity):
+    def __init__(
+        self, coordinator, entry, equipment_id: int, description: G40SensorDescription
+    ) -> None:
+        super().__init__(
+            coordinator, entry, equipment_id, f"g40_{description.key}", description.name
+        )
+        self._description = description
+        self._attr_device_class = description.device_class
+        self._attr_state_class = description.state_class
+        self._attr_options = description.options
+        self._attr_entity_category = description.entity_category
+        self._attr_suggested_display_precision = (
+            description.suggested_display_precision
+        )
+        if not description.temperature:
+            self._attr_native_unit_of_measurement = description.unit
+
+    @property
+    def native_unit_of_measurement(self) -> str | None:
+        if self._description.temperature:
+            return temperature_unit(self._event())
+        return self._description.unit
+
+    @property
+    def native_value(self) -> Any:
+        event = self._event()
+        return self._description.value_fn(event) if event is not None else None
+
+
+class GrainfatherG40BinarySensor(GrainfatherG40Entity, BinarySensorEntity):
+    def __init__(
+        self,
+        coordinator,
+        entry,
+        equipment_id: int,
+        description: G40BinarySensorDescription,
+    ) -> None:
+        super().__init__(
+            coordinator, entry, equipment_id, f"g40_{description.key}", description.name
+        )
+        self._description = description
+        self._attr_device_class = description.device_class
+
+    @property
+    def is_on(self) -> bool | None:
+        event = self._event()
+        return self._description.value_fn(event) if event is not None else None
+
+
+class GrainfatherG40LastCommandSensor(GrainfatherEquipmentEntity, SensorEntity):
+    """Raw command another client (the app) sent, e.g. "T26.00" or "L1"."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator, entry, equipment_id: int) -> None:
+        super().__init__(
+            coordinator, entry, equipment_id, "g40_last_command", "Last App Command"
+        )
+
+    @property
+    def native_value(self) -> str | None:
+        state = self._mqtt_state()
+        if state is None or state.last_command is None:
+            return None
+        # HA states are limited to 255 characters; full text is in attributes.
+        return state.last_command[:255]
+
+    def _extra_attributes(self) -> dict[str, Any] | None:
+        state = self._mqtt_state()
+        if state is None or state.last_command is None:
+            return None
+        return {
+            "received_at": (
+                state.last_command_at.isoformat() if state.last_command_at else None
+            ),
+            "command": state.last_command,
+            **(describe_command(state.last_command) or {}),
         }
 
 
@@ -253,8 +376,42 @@ def build_equipment_sensors(
                 GrainfatherEquipmentMqttStatusSensor,
                 GrainfatherEquipmentMqttLastMessageSensor,
             ]
-        for cls in classes:
-            entity = cls(coordinator, entry, profile.equipment_id)
+        candidates: list[SensorEntity] = [
+            cls(coordinator, entry, profile.equipment_id) for cls in classes
+        ]
+        if supports_live_mqtt(profile):
+            candidates.append(
+                GrainfatherG40LastCommandSensor(
+                    coordinator, entry, profile.equipment_id
+                )
+            )
+            candidates.extend(
+                GrainfatherG40Sensor(
+                    coordinator, entry, profile.equipment_id, description
+                )
+                for description in G40_SENSORS
+            )
+        for entity in candidates:
+            if entity.unique_id in known_unique_ids:
+                continue
+            known_unique_ids.add(entity.unique_id)
+            entities.append(entity)
+    return entities
+
+
+def build_equipment_binary_sensors(
+    coordinator: GrainfatherDataUpdateCoordinator,
+    entry: ConfigEntry,
+    known_unique_ids: set[str],
+) -> list[BinarySensorEntity]:
+    entities: list[BinarySensorEntity] = []
+    for profile in coordinator.data.brewing_equipment:
+        if profile.equipment_id is None or not supports_live_mqtt(profile):
+            continue
+        for description in G40_BINARY_SENSORS:
+            entity = GrainfatherG40BinarySensor(
+                coordinator, entry, profile.equipment_id, description
+            )
             if entity.unique_id in known_unique_ids:
                 continue
             known_unique_ids.add(entity.unique_id)

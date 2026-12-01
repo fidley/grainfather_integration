@@ -7,7 +7,8 @@ import { ensureTranslations, t, tEditor } from './grainfather-i18n.js';
 const TARGET_STEP = 0.5;
 const POWER_STEP = 5;
 const SEND_DELAY_MS = 700;
-const PENDING_HOLD_MS = 10000;
+const PENDING_HOLD_MS = 15000;
+const MATCH_HOLD_MS = 3000;
 const HEAT_ARM_MS = 4000;
 
 const _t = (hass, key, values) => t(hass, `g40_card.${key}`, values);
@@ -64,6 +65,7 @@ class GrainfatherG40Card extends LitElement {
     super();
     this._pendingTarget = null;
     this._pendingPower = null;
+    this._pendingUntil = 0;
     this._heatArmed = false;
     this._timerMinutes = 60;
     this._error = null;
@@ -256,14 +258,17 @@ class GrainfatherG40Card extends LitElement {
     this._power = _num(data.cP);
     this._heating = _num(data.hS) === 1;
     const pumpOn = _num(data.pS) === 1;
-    // The controller emits events constantly, so only drop the optimistic values
-    // once it reports them, or the hold after sending has expired.
-    if (this._pendingTarget !== null
-      && (this._pendingTarget === this._target || this._now > this._pendingUntil)) {
-      this._pendingTarget = null;
+    // After a command the controller keeps reporting the old value for a few
+    // events, sometimes alternating with the new one. Keep showing the sent
+    // value until the hold expires; once it is reported, shorten the hold.
+    const pending = this._mode === 'power' ? this._pendingPower : this._pendingTarget;
+    const reported = this._mode === 'power' ? this._power : this._target;
+    const nowMs = Date.now();
+    if (pending !== null && pending === reported && this._pendingUntil !== Infinity) {
+      this._pendingUntil = Math.min(this._pendingUntil, nowMs + MATCH_HOLD_MS);
     }
-    if (this._pendingPower !== null
-      && (this._pendingPower === this._power || this._now > this._pendingUntil)) {
+    if (nowMs > this._pendingUntil) {
+      this._pendingTarget = null;
       this._pendingPower = null;
     }
 

@@ -17,10 +17,13 @@ from .api import (
 )
 from .const import (
     BREW_SESSION_STATUS_NAME_BY_CODE,
+    DEVICE_MANUFACTURER,
     DOMAIN,
+    MODEL_BREW_SESSION,
     normalize_brew_session_status,
 )
 from .coordinator import GrainfatherDataUpdateCoordinator
+from .entity_ids import EnglishEntityIdMixin
 
 STATUS_OPTIONS = list(BREW_SESSION_STATUS_NAME_BY_CODE.values())
 RAMP_STEP_OPTIONS = ["off", "on"]
@@ -91,6 +94,7 @@ def _build_select_entities(
 
 
 class GrainfatherSessionStatusSelect(
+    EnglishEntityIdMixin,
     CoordinatorEntity[GrainfatherDataUpdateCoordinator],
     SelectEntity,
 ):
@@ -130,8 +134,8 @@ class GrainfatherSessionStatusSelect(
         return DeviceInfo(
             identifiers={(DOMAIN, brew_session_device_identifier(session))},
             name=brew_session_display_name(session),
-            manufacturer="fidley",
-            model="Brew Session",
+            manufacturer=DEVICE_MANUFACTURER,
+            model=MODEL_BREW_SESSION,
             entry_type=DeviceEntryType.SERVICE,
         )
 
@@ -219,8 +223,8 @@ class GrainfatherFermentationStepRampSelect(
         return DeviceInfo(
             identifiers={(DOMAIN, brew_session_device_identifier(session))},
             name=brew_session_display_name(session),
-            manufacturer="fidley",
-            model="Brew Session",
+            manufacturer=DEVICE_MANUFACTURER,
+            model=MODEL_BREW_SESSION,
             entry_type=DeviceEntryType.SERVICE,
         )
 

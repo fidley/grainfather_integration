@@ -59,6 +59,7 @@ class GrainfatherDataUpdateCoordinator(DataUpdateCoordinator[GrainfatherSnapshot
         super().__init__(
             hass,
             logger=LOGGER,
+            config_entry=entry,
             name=DOMAIN,
             update_interval=timedelta(seconds=self._idle_interval),
         )

@@ -142,7 +142,12 @@ class GrainfatherFermDeviceLiveBinarySensor(
         device = self._device
         if device is None:
             return None
-        return _ferm_device_info(device, self.coordinator.data)
+        return _ferm_device_info(
+            device,
+            self.coordinator.data,
+            self.hass,
+            self.coordinator.entry.entry_id,
+        )
 
     @property
     def extra_state_attributes(self) -> dict[str, int | str] | None:

@@ -1,6 +1,11 @@
 from __future__ import annotations
 
 DOMAIN = "grainfather"
+
+# Static device models; Lovelace card filters match on these exact values.
+DEVICE_MANUFACTURER = "fidley"
+MODEL_BREW_SESSION = "Brew Session"
+MODEL_FERMENTATION_DEVICE = "Fermentation Device"
 PLATFORMS = ["sensor", "binary_sensor", "button", "select"]
 
 CONF_EMAIL = "email"

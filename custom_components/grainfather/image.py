@@ -16,8 +16,13 @@ from .api import (
     brew_session_display_name,
     brew_session_unique_fragment,
 )
-from .const import DOMAIN
+from .const import (
+    DEVICE_MANUFACTURER,
+    DOMAIN,
+    MODEL_BREW_SESSION,
+)
 from .coordinator import GrainfatherDataUpdateCoordinator
+from .entity_ids import EnglishEntityIdMixin
 
 ICON_PATH = Path(__file__).with_name("brand") / "icon.png"
 
@@ -45,7 +50,7 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-class GrainfatherIntegrationIconImage(ImageEntity):
+class GrainfatherIntegrationIconImage(EnglishEntityIdMixin, ImageEntity):
     _attr_translation_key = "integration_icon"
     _attr_content_type = "image/png"
 
@@ -59,6 +64,7 @@ class GrainfatherIntegrationIconImage(ImageEntity):
 
 
 class GrainfatherSessionRecipeImage(
+    EnglishEntityIdMixin,
     CoordinatorEntity[GrainfatherDataUpdateCoordinator],
     ImageEntity,
 ):
@@ -103,7 +109,7 @@ class GrainfatherSessionRecipeImage(
         return DeviceInfo(
             identifiers={(DOMAIN, brew_session_device_identifier(session))},
             name=brew_session_display_name(session),
-            manufacturer="fidley",
-            model="Brew Session",
+            manufacturer=DEVICE_MANUFACTURER,
+            model=MODEL_BREW_SESSION,
             entry_type=DeviceEntryType.SERVICE,
         )

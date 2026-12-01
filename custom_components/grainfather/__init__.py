@@ -50,6 +50,7 @@ from .const import (
     normalize_brew_session_status,
 )
 from .coordinator import GrainfatherDataUpdateCoordinator
+from .entity_ids import async_migrate_localized_entity_ids
 from .esp_mqtt import GrainfatherEspMqttSubscriber
 from .history_importer import GrainfatherHistoryImporter
 
@@ -221,6 +222,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data[DOMAIN][entry.entry_id] = coordinator
     _async_register_services(hass)
     await _async_create_helpers(hass, entry)
+    await async_migrate_localized_entity_ids(hass, entry.entry_id)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     await _async_reconcile_esp_mqtt_subscriber(coordinator)

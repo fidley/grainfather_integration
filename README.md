@@ -545,6 +545,12 @@ ingredient list.
   translations (`en`, `de`, `pl`, `sv`).
 - Partial Swedish translation (`sv.json`); missing texts fall back to English.
 - `iot_class` changed to `cloud_push`.
+- Entity IDs are always generated from the English entity names, regardless
+  of the Home Assistant language; display names stay translated. Entity IDs
+  generated in another language (for example `..._numer_warki`) are renamed
+  to English on startup, unless you renamed them yourself.
+- Fermentation devices link to their brew session with `via_device_id` on
+  newer Home Assistant versions, which no longer accept `via_device`.
 
 ### 0.1.10
 

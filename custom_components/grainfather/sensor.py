@@ -12,6 +12,7 @@ from homeassistant.components.sensor import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfTemperature, UnitOfTime, UnitOfVolume
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceEntryType
 from homeassistant.helpers.entity import DeviceInfo, EntityCategory
@@ -33,10 +34,14 @@ from .const import (
     BREW_SESSION_STATUS_NAME_BY_CODE,
     CONF_DEFAULT_DENSITY_UNIT,
     DEFAULT_DENSITY_UNIT,
+    DEVICE_MANUFACTURER,
     DOMAIN,
+    MODEL_BREW_SESSION,
+    MODEL_FERMENTATION_DEVICE,
 )
 from .coordinator import GrainfatherDataUpdateCoordinator
 from .density import sg_to_plato
+from .entity_ids import EnglishEntityIdMixin
 from .esp_runtime import controller_operating_state, event_age_seconds, event_is_fresh
 from .history_importer import batch_statistic_id
 
@@ -44,6 +49,7 @@ _MAX_EXPOSED_BATCH_HISTORY_POINTS = 20
 _MAX_EXPOSED_DEVICE_HISTORY_POINTS = 5
 _MAX_EXPOSED_NOTES_CHARS = 400
 _MAX_EXPOSED_INGREDIENTS = 30
+_DEVICE_INFO_USES_VIA_DEVICE_ID = "via_device_id" in DeviceInfo.__annotations__
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -712,8 +718,8 @@ def _session_device_info(session: GrainfatherBrewSession) -> DeviceInfo:
     return DeviceInfo(
         identifiers={(DOMAIN, brew_session_device_identifier(session))},
         name=brew_session_display_name(session),
-        manufacturer="fidley",
-        model="Brew Session",
+        manufacturer=DEVICE_MANUFACTURER,
+        model=MODEL_BREW_SESSION,
         entry_type=DeviceEntryType.SERVICE,
     )
 
@@ -721,12 +727,14 @@ def _session_device_info(session: GrainfatherBrewSession) -> DeviceInfo:
 def _ferm_device_info(
     device: GrainfatherFermentationDevice,
     snapshot: GrainfatherSnapshot,
+    hass: HomeAssistant | None = None,
+    config_entry_id: str | None = None,
 ) -> DeviceInfo:
     kwargs: dict[str, Any] = {
         "identifiers": {(DOMAIN, f"fermdevice_{device.device_id}")},
         "name": device.name or f"Fermentation Device {device.device_id}",
-        "manufacturer": "fidley",
-        "model": "Fermentation Device",
+        "manufacturer": DEVICE_MANUFACTURER,
+        "model": MODEL_FERMENTATION_DEVICE,
         "entry_type": DeviceEntryType.SERVICE,
     }
     linked_session_id = _resolved_linked_session_id(device, snapshot)
@@ -739,8 +747,18 @@ def _ferm_device_info(
         ),
         None,
     )
-    if linked_session is not None:
+    if linked_session is None:
+        return DeviceInfo(**kwargs)
+    if not _DEVICE_INFO_USES_VIA_DEVICE_ID:
         kwargs["via_device"] = (DOMAIN, brew_session_device_identifier(linked_session))
+    elif hass is not None and config_entry_id is not None:
+        # Newer Home Assistant rejects `via_device` and links by registry ID. The
+        # session device may not be registered yet, so create it if needed.
+        parent = dr.async_get(hass).async_get_or_create(
+            config_entry_id=config_entry_id,
+            **_session_device_info(linked_session),
+        )
+        kwargs["via_device_id"] = parent.id
     return DeviceInfo(**kwargs)
 
 
@@ -872,6 +890,7 @@ def _build_sensor_entities(
 
 
 class GrainfatherSessionSensor(
+    EnglishEntityIdMixin,
     CoordinatorEntity[GrainfatherDataUpdateCoordinator],
     SensorEntity,
 ):
@@ -973,6 +992,7 @@ class GrainfatherSessionSensor(
 
 
 class GrainfatherFermDeviceActiveChargeSensor(
+    EnglishEntityIdMixin,
     CoordinatorEntity[GrainfatherDataUpdateCoordinator],
     SensorEntity,
 ):
@@ -1034,7 +1054,12 @@ class GrainfatherFermDeviceActiveChargeSensor(
         device = self._device
         if device is None:
             return None
-        return _ferm_device_info(device, self.coordinator.data)
+        return _ferm_device_info(
+            device,
+            self.coordinator.data,
+            self.hass,
+            self.coordinator.entry.entry_id,
+        )
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
@@ -1105,7 +1130,12 @@ class GrainfatherFermDeviceLiveSensor(
         device = self._device
         if device is None:
             return None
-        return _ferm_device_info(device, self.coordinator.data)
+        return _ferm_device_info(
+            device,
+            self.coordinator.data,
+            self.hass,
+            self.coordinator.entry.entry_id,
+        )
 
     @property
     def native_value(self) -> Any:
@@ -1151,6 +1181,7 @@ class GrainfatherFermDeviceLiveSensor(
 
 
 class GrainfatherFermDeviceTemperatureSensor(
+    EnglishEntityIdMixin,
     CoordinatorEntity[GrainfatherDataUpdateCoordinator],
     SensorEntity,
 ):
@@ -1202,7 +1233,12 @@ class GrainfatherFermDeviceTemperatureSensor(
         device = self._device
         if device is None:
             return None
-        return _ferm_device_info(device, self.coordinator.data)
+        return _ferm_device_info(
+            device,
+            self.coordinator.data,
+            self.hass,
+            self.coordinator.entry.entry_id,
+        )
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
@@ -1245,6 +1281,7 @@ class GrainfatherFermDeviceTemperatureSensor(
 
 
 class GrainfatherFermDeviceGravitySensor(
+    EnglishEntityIdMixin,
     CoordinatorEntity[GrainfatherDataUpdateCoordinator],
     SensorEntity,
 ):
@@ -1285,7 +1322,12 @@ class GrainfatherFermDeviceGravitySensor(
         device = self._device
         if device is None:
             return None
-        return _ferm_device_info(device, self.coordinator.data)
+        return _ferm_device_info(
+            device,
+            self.coordinator.data,
+            self.hass,
+            self.coordinator.entry.entry_id,
+        )
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
@@ -1338,6 +1380,7 @@ class GrainfatherFermDeviceGravityPlatoSensor(GrainfatherFermDeviceGravitySensor
 
 
 class GrainfatherFermDeviceTargetTemperatureSensor(
+    EnglishEntityIdMixin,
     CoordinatorEntity[GrainfatherDataUpdateCoordinator],
     SensorEntity,
 ):
@@ -1389,7 +1432,12 @@ class GrainfatherFermDeviceTargetTemperatureSensor(
         device = self._device
         if device is None:
             return None
-        return _ferm_device_info(device, self.coordinator.data)
+        return _ferm_device_info(
+            device,
+            self.coordinator.data,
+            self.hass,
+            self.coordinator.entry.entry_id,
+        )
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:

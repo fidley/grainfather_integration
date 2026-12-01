@@ -139,13 +139,18 @@ def _entity_id(hass, platform: str, unique_id: str) -> str:
     return entity_id
 
 
-async def _setup_entry(hass, snapshot):
+def _config_entry(hass) -> MockConfigEntry:
     entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id="brewer@example.com",
         data={CONF_EMAIL: "Brewer@Example.com", CONF_PASSWORD: "test-password"},
     )
     entry.add_to_hass(hass)
+    return entry
+
+
+async def _setup_entry(hass, snapshot, entry=None):
+    entry = entry or _config_entry(hass)
     with (
         patch(
             "custom_components.grainfather.api.GrainfatherApiClient.async_get_snapshot",
@@ -223,14 +228,17 @@ async def test_config_entry_runtime_registers_and_updates_entities(hass) -> None
     assert hass.states.get(finish_temperature).state == "21.0"
 
     device_registry = dr.async_get(hass)
-    batch_device = device_registry.async_get_device(
-        identifiers={
-            (DOMAIN, brew_session_device_identifier(first_snapshot.brew_sessions[0]))
-        }
+    devices_by_identifier = {
+        identifier: device
+        for device in dr.async_entries_for_config_entry(
+            device_registry, entry.entry_id
+        )
+        for identifier in device.identifiers
+    }
+    batch_device = devices_by_identifier.get(
+        (DOMAIN, brew_session_device_identifier(first_snapshot.brew_sessions[0]))
     )
-    controller_device = device_registry.async_get_device(
-        identifiers={(DOMAIN, "fermdevice_30")}
-    )
+    controller_device = devices_by_identifier.get((DOMAIN, "fermdevice_30"))
     assert batch_device is not None
     assert controller_device is not None
     assert controller_device.via_device_id == batch_device.id
@@ -550,4 +558,53 @@ async def test_target_service_rejects_device_without_esp_controller(hass) -> Non
             {CONF_DEVICE_ID: 30, CONF_TEMPERATURE: 18.5, CONF_CONFIRM: True},
             blocking=True,
         )
+
+
+async def test_entity_ids_stay_english_for_non_english_language(hass) -> None:
+    """Cards rely on English entity ID suffixes; translations must not change them."""
+    hass.config.language = "pl"
+    snapshot = _snapshot()
+    entry = _config_entry(hass)
+    fragment = brew_session_unique_fragment(snapshot.brew_sessions[0])
+    registry = er.async_get(hass)
+    localized = registry.async_get_or_create(
+        "sensor",
+        DOMAIN,
+        f"{entry.entry_id}_session_{fragment}_batch_number",
+        config_entry=entry,
+        suggested_object_id="42_1001_runtime_test_batch_numer_warki",
+        translation_key="session_batch_number",
+    )
+    user_renamed = registry.async_get_or_create(
+        "sensor",
+        DOMAIN,
+        f"{entry.entry_id}_session_{fragment}_ibu",
+        config_entry=entry,
+        suggested_object_id="my_ibu",
+        translation_key="session_ibu",
+    )
+    assert localized.entity_id == "sensor.42_1001_runtime_test_batch_numer_warki"
+
+    await _setup_entry(hass, snapshot, entry)
+
+    assert registry.async_get(localized.entity_id) is None
+    assert registry.async_get(
+        "sensor.42_1001_runtime_test_batch_batch_number"
+    ).unique_id == (f"{entry.entry_id}_session_{fragment}_batch_number")
+    assert registry.async_get(user_renamed.entity_id) is not None
+    assert _entity_id(
+        hass, "sensor", f"{entry.entry_id}_fermdevice_30_temperature"
+    ) == "sensor.runtime_controller_temperature"
+    assert _entity_id(
+        hass, "sensor", f"{entry.entry_id}_session_{fragment}_original_gravity"
+    ) == "sensor.42_1001_runtime_test_batch_original_gravity"
+
+    # Card editors filter devices by these exact, untranslated models.
+    models = {
+        device.model
+        for device in dr.async_entries_for_config_entry(
+            dr.async_get(hass), entry.entry_id
+        )
+    }
+    assert models == {"Brew Session", "Fermentation Device"}
 

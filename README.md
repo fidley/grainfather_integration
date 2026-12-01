@@ -548,7 +548,8 @@ ingredient list.
 - Entity IDs are always generated from the English entity names, regardless
   of the Home Assistant language; display names stay translated. Entity IDs
   generated in another language (for example `..._numer_warki`) are renamed
-  to English on startup, unless you renamed them yourself.
+  to English on startup, even if the server language has since been switched
+  to English, unless you renamed them yourself.
 - Fermentation devices link to their brew session with `via_device_id` on
   newer Home Assistant versions, which no longer accept `via_device`.
 

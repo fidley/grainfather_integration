@@ -53,43 +53,50 @@ class EnglishEntityIdMixin:
         return super().suggested_object_id  # type: ignore[misc]
 
 
+def _load_localized_entity_names() -> list[dict[str, dict[str, str]]]:
+    return [
+        _load_entity_names(path)
+        for path in sorted((_COMPONENT_DIR / "translations").glob("*.json"))
+        if path.stem.split("-")[0].lower() != "en"
+    ]
+
+
 async def async_migrate_localized_entity_ids(
     hass: HomeAssistant, config_entry_id: str
 ) -> None:
     """Rename entity IDs that HA generated from a non-English entity name.
 
-    Only IDs ending in the auto-generated localized suffix are renamed, so IDs
+    Every bundled translation is checked, not only the current language: the
+    IDs may have been created while the server ran in another language.
+    Only IDs ending in an auto-generated localized suffix are renamed, so IDs
     the user changed manually are left untouched.
     """
-    language = hass.config.language or "en"
-    if language.split("-")[0].lower() == "en":
-        return
-    localized_names = await hass.async_add_executor_job(
-        _load_entity_names, _COMPONENT_DIR / "translations" / f"{language}.json"
-    )
-    if not localized_names:
-        return
-
+    all_localized = await hass.async_add_executor_job(_load_localized_entity_names)
     registry = er.async_get(hass)
     for entry in er.async_entries_for_config_entry(registry, config_entry_id):
         english = ENGLISH_ENTITY_NAMES.get(entry.domain, {}).get(
             entry.translation_key or ""
         )
-        localized = localized_names.get(entry.domain, {}).get(
-            entry.translation_key or ""
-        )
-        if not english or not localized:
+        if not english:
             continue
         english_slug = slugify(english)
-        localized_slug = slugify(localized)
         object_id = entry.entity_id.split(".", 1)[1]
-        if english_slug == localized_slug or not object_id.endswith(
-            f"_{localized_slug}"
-        ):
-            continue
-        new_entity_id = (
-            f"{entry.domain}.{object_id[: -len(localized_slug)]}{english_slug}"
-        )
-        if registry.async_is_registered(new_entity_id):
-            continue
-        registry.async_update_entity(entry.entity_id, new_entity_id=new_entity_id)
+        for localized_names in all_localized:
+            localized = localized_names.get(entry.domain, {}).get(
+                entry.translation_key or ""
+            )
+            if not localized:
+                continue
+            localized_slug = slugify(localized)
+            if english_slug == localized_slug or not object_id.endswith(
+                f"_{localized_slug}"
+            ):
+                continue
+            new_entity_id = (
+                f"{entry.domain}.{object_id[: -len(localized_slug)]}{english_slug}"
+            )
+            if not registry.async_is_registered(new_entity_id):
+                registry.async_update_entity(
+                    entry.entity_id, new_entity_id=new_entity_id
+                )
+            break

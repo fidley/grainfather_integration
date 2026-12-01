@@ -608,3 +608,26 @@ async def test_entity_ids_stay_english_for_non_english_language(hass) -> None:
     }
     assert models == {"Brew Session", "Fermentation Device"}
 
+
+async def test_polish_entity_ids_are_migrated_after_switch_to_english(hass) -> None:
+    """IDs created under a Polish server must be fixed after switching to English."""
+    hass.config.language = "en"
+    snapshot = _snapshot()
+    entry = _config_entry(hass)
+    fragment = brew_session_unique_fragment(snapshot.brew_sessions[0])
+    localized = er.async_get(hass).async_get_or_create(
+        "sensor",
+        DOMAIN,
+        f"{entry.entry_id}_session_{fragment}_batch_number",
+        config_entry=entry,
+        suggested_object_id="42_1001_runtime_test_batch_numer_warki",
+        translation_key="session_batch_number",
+    )
+
+    await _setup_entry(hass, snapshot, entry)
+
+    assert er.async_get(hass).async_get(localized.entity_id) is None
+    assert _entity_id(
+        hass, "sensor", f"{entry.entry_id}_session_{fragment}_batch_number"
+    ) == "sensor.42_1001_runtime_test_batch_batch_number"
+

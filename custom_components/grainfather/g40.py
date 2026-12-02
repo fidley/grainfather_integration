@@ -365,6 +365,13 @@ def timer_end(event: dict[str, Any] | None) -> float | None:
     return _number(_section(event, "data").get("tET")) or None
 
 
+def timer_start(event: dict[str, Any] | None) -> float | None:
+    """Start of a running or paused timer ("tST") in epoch seconds."""
+    if timer_type(event) not in ("timer", "paused"):
+        return None
+    return _number(_section(event, "data").get("tST")) or None
+
+
 def event_time(event: dict[str, Any] | None) -> float | None:
     """Controller clock ("tN", epoch ms) in epoch seconds."""
     millis = _number(_section(event, "data").get("tN"))

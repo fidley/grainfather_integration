@@ -60,6 +60,26 @@ async def test_publish_is_recorded_and_only_acknowledged() -> None:
     assert state.message_count == 1
     assert state.messages["events"]["payload"] == {"data": {"temp": 66.5}}
     assert messages == [("events", {"data": {"temp": 66.5}})]
+    assert state.messages["events"]["qos"] == 1
+    assert state.messages["events"]["retain"] is False
+
+
+async def test_command_echo_shows_sender_and_raw_bytes() -> None:
+    subscriber = _subscriber()
+    writer = _Writer()
+    subscriber._writer = writer
+    subscriber.state.subscribed = True
+    topic = f"devices/{CHIP}/command"
+
+    # The app's command, e.g. "VT60" (QoS 0, not retained).
+    subscriber.record(topic, b"VT60", qos=0, retain=False)
+    app = subscriber.state.messages["command"]
+    assert app["from_home_assistant"] is False
+    assert app["raw"] == b"VT60".hex()
+
+    await subscriber.async_send_command("set_timer", 60)
+    subscriber.record(topic, b"VT60", qos=0, retain=False)
+    assert subscriber.state.messages["command"]["from_home_assistant"] is True
 
 
 def test_payloads_and_topics_are_bounded() -> None:

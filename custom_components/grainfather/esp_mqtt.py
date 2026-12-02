@@ -603,10 +603,12 @@ def _build_telemetry_keepalive_packet(chip_id: str, seconds: int) -> bytes:
     return b"\x30" + _encode_remaining_length(len(body)) + body
 
 
-def _build_subscribe_packet(packet_id: int, topics: tuple[str, ...]) -> bytes:
+def _build_subscribe_packet(
+    packet_id: int, topics: tuple[str, ...], qos: int = 0
+) -> bytes:
     if not topics:
         raise ValueError("At least one MQTT topic is required")
-    payload = b"".join(_encode_utf8(topic) + b"\x00" for topic in topics)
+    payload = b"".join(_encode_utf8(topic) + bytes([qos]) for topic in topics)
     body = packet_id.to_bytes(2, "big") + payload
     return b"\x82" + _encode_remaining_length(len(body)) + body
 

@@ -114,9 +114,19 @@ class GrainfatherDataUpdateCoordinator(DataUpdateCoordinator[GrainfatherSnapshot
             raise HomeAssistantError("Grainfather account user ID is not known yet")
 
         def _on_message(topic: str, payload: Any) -> None:
+            message = subscriber.state.messages.get(topic, {})
             self.hass.bus.async_fire(
                 f"{DOMAIN}_mqtt_message",
-                {"chip_id": chip_id, "topic": topic, "payload": payload},
+                {
+                    "chip_id": chip_id,
+                    "topic": topic,
+                    "payload": payload,
+                    "broker": subscriber.state.broker,
+                    "qos": message.get("qos"),
+                    "retain": message.get("retain"),
+                    "raw": message.get("raw"),
+                    "from_home_assistant": message.get("from_home_assistant"),
+                },
             )
 
         subscriber = GrainfatherRawMqttSubscriber(

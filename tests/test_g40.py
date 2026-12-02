@@ -251,6 +251,37 @@ def test_paused_timer_keeps_remaining_time() -> None:
     assert subscriber.state.timer_end is None
 
 
+def test_paused_timer_survives_restart() -> None:
+    def subscriber():
+        return GrainfatherRawMqttSubscriber(
+            user_id=1, chip_id=CHIP, on_update=lambda: None
+        )
+
+    def event(tS, tST, tET, tN):
+        data = {**EVENT["data"], "tS": tS, "tST": tST, "tET": tET, "tN": tN}
+        return json.dumps({**EVENT, "data": data}).encode()
+
+    topic = f"devices/{CHIP}/events"
+    before = subscriber()
+    before.record(topic, event(1, 1796204724, 1796208324, 1796204724000))
+    before.record(topic, event(3, 1796204724, 0, 1796205070911))
+    snapshot = before.state.timer_snapshot()
+
+    # After a restart only paused events arrive: the snapshot fills the gap.
+    after = subscriber()
+    after.state.restore_timer(snapshot)
+    after.record(topic, event(3, 1796204724, 0, 1796205900000))
+    assert after.state.timer_paused_remaining == (
+        before.state.timer_paused_remaining
+    )
+
+    # A snapshot of another timer (other start) is not used.
+    other = subscriber()
+    other.state.restore_timer(snapshot)
+    other.record(topic, event(3, 1796209999, 0, 1796210100000))
+    assert other.state.timer_paused_remaining is None
+
+
 def test_build_command_matches_the_app_commands() -> None:
     assert build_command("set_target_temperature", 26) == "T26.00"
     assert build_command("set_target_temperature", "27.5") == "T27.50"

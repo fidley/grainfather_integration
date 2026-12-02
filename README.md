@@ -244,7 +244,9 @@ arrives:
   as attributes.
 
 Each message also fires a `grainfather_mqtt_message` event (`chip_id`,
-`topic`, `payload`), which you can watch under **Developer Tools > Events**.
+`topic`, `payload`, plus `broker`, `qos`, `retain`, the raw command bytes as
+`raw` and `from_home_assistant` for commands Home Assistant sent itself),
+which you can watch under **Developer Tools > Events**.
 From the latest `events` message the G40 also gets decoded, read-only entities:
 *Current Temperature*, *Target Temperature*, *Temperature Probe 1/2*,
 *Control Mode* (`temperature` / `power`), *Heating Power*, *Power Setting*,
@@ -751,6 +753,8 @@ brew session and device settings.
 - A paused G40 timer (`tS` 3) keeps its remaining time on the card (shown in
   amber, with *Resume* / *Cancel*) instead of blanking it; *Timer Type*
   reports `paused` and *MQTT Status* has a `timer_paused_remaining` attribute.
+  The timer is kept over a Home Assistant restart (in the *Live MQTT*
+  switch's restore data), so a timer paused across a restart still shows.
 
 ### 0.1.10
 

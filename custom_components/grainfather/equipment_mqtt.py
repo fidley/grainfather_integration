@@ -32,7 +32,14 @@ from .esp_mqtt import (
     _read_packet,
 )
 from .esp_runtime import device_topic, mqtt_credentials
-from .g40 import G40_ACTIONS, build_command, event_time, timer_end, timer_type
+from .g40 import (
+    G40_ACTIONS,
+    build_command,
+    event_time,
+    timer_end,
+    timer_start,
+    timer_type,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -81,15 +88,20 @@ def _track_timer(
 ) -> None:
     kind = timer_type(event)
     if kind == "timer":
+        state.timer_start = timer_start(event)
         state.timer_end = timer_end(event)
         state.timer_paused_remaining = None
     elif kind == "paused":
+        # A remembered end only counts for the same timer (same start).
+        if state.timer_start is not None and state.timer_start != timer_start(event):
+            state.timer_start = state.timer_end = None
+            state.timer_paused_remaining = None
         # Freeze once, at the first paused event (sent right after "Wpause").
         if state.timer_paused_remaining is None and state.timer_end is not None:
             paused_at = event_time(event) or received_at.timestamp()
             state.timer_paused_remaining = max(0.0, state.timer_end - paused_at)
     elif kind is not None:
-        state.timer_end = None
+        state.timer_start = state.timer_end = None
         state.timer_paused_remaining = None
 
 
@@ -120,10 +132,29 @@ class GrainfatherRawMqttState:
     device_online_at: datetime | None = None
     # Latest sign of life: an event's production time or a "status" true.
     last_seen_at: datetime | None = None
-    # End of the running timer (epoch s) and, while paused, the seconds that
-    # were left: paused events carry neither.
+    # Start and end of the running timer (epoch s) and, while paused, the
+    # seconds that were left: paused events carry neither end nor remaining.
+    timer_start: float | None = None
     timer_end: float | None = None
     timer_paused_remaining: float | None = None
+
+    def timer_snapshot(self) -> dict[str, float | None] | None:
+        """Timer values worth keeping over a Home Assistant restart."""
+        if self.timer_end is None:
+            return None
+        return {
+            "timer_start": self.timer_start,
+            "timer_end": self.timer_end,
+            "timer_paused_remaining": self.timer_paused_remaining,
+        }
+
+    def restore_timer(self, snapshot: dict[str, Any]) -> None:
+        """Seed the timer from a snapshot unless an event already set it."""
+        if self.timer_end is not None:
+            return
+        self.timer_start = snapshot.get("timer_start")
+        self.timer_end = snapshot.get("timer_end")
+        self.timer_paused_remaining = snapshot.get("timer_paused_remaining")
 
     def online(self, now: datetime | None = None) -> bool | None:
         """Whether the controller itself is reachable; None while unknown."""
@@ -281,7 +312,8 @@ class GrainfatherRawMqttSubscriber:
             self.state.broker = endpoint.label
             self._on_update()
 
-            writer.write(_build_subscribe_packet(1, (self._topic,)))
+            # QoS 1 so the broker passes on the publisher's QoS (diagnostics).
+            writer.write(_build_subscribe_packet(1, (self._topic,), qos=1))
             await writer.drain()
             packet_type, _flags, body = await asyncio.wait_for(
                 _read_packet(reader), timeout=12
@@ -349,10 +381,16 @@ class GrainfatherRawMqttSubscriber:
         if qos == 1 and packet_id is not None:
             writer.write(b"\x40\x02" + packet_id.to_bytes(2, "big"))  # PUBACK.
             await writer.drain()
-        self.record(topic, payload)
+        self.record(topic, payload, qos=qos, retain=bool(flags & 0x01))
 
     def record(
-        self, topic: str, payload: bytes, *, received_at: datetime | None = None
+        self,
+        topic: str,
+        payload: bytes,
+        *,
+        received_at: datetime | None = None,
+        qos: int | None = None,
+        retain: bool | None = None,
     ) -> None:
         prefix = device_topic(self._chip_id)
         suffix = topic[len(prefix) :] if topic.startswith(prefix) else topic
@@ -364,7 +402,21 @@ class GrainfatherRawMqttSubscriber:
                 state.messages, key=lambda key: state.messages[key]["received_at"]
             )
             state.messages.pop(oldest)
-        state.messages[suffix] = {"received_at": now.isoformat(), "payload": value}
+        state.messages[suffix] = {
+            "received_at": now.isoformat(),
+            "payload": value,
+            # Delivery details, to compare app and Home Assistant commands.
+            "qos": qos,
+            "retain": retain,
+            "raw": payload[:64].hex() if suffix == "command" else None,
+            "from_home_assistant": (
+                suffix == "command"
+                and state.sent_command is not None
+                and state.sent_command_at is not None
+                and payload.decode("utf-8", errors="replace") == state.sent_command
+                and (now - state.sent_command_at).total_seconds() < 5
+            ),
+        }
         if suffix == "events":
             with suppress(ValueError):
                 event = json.loads(payload.decode("utf-8", errors="replace"))

@@ -414,6 +414,8 @@ class GrainfatherG40Card extends LitElement {
               ?disabled=${!canControl} @click=${() => this._pressHeat()}>${_t(this.hass, 'heat')}</button>
           </div>
           ${this._heatArmed && !offline ? html`<div class="hint warn">${_t(this.hass, 'confirm_heat')}</div>` : nothing}
+          ${timerPaused && remaining === null && !offline
+            ? html`<div class="hint">${_t(this.hass, 'timer_paused_unknown')}</div>` : nothing}
           ${offline
             ? html`<div class="hint warn">${lastSeen !== null
               ? _t(this.hass, 'offline_since', { age: _age((this._now - lastSeen) / 1000) })

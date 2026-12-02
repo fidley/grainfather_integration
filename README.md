@@ -755,6 +755,11 @@ brew session and device settings.
   reports `paused` and *MQTT Status* has a `timer_paused_remaining` attribute.
   The timer is kept over a Home Assistant restart (in the *Live MQTT*
   switch's restore data), so a timer paused across a restart still shows.
+- G40 commands go through the primary broker `mqtt.grainfather.com`: the G40
+  does not receive commands published on the fallback `mqtt2`. On the
+  fallback broker a command is refused and the integration reconnects to the
+  primary right away (and retries it every 5 minutes). *MQTT Status* shows
+  why the primary was skipped in `primary_broker_error`.
 
 ### 0.1.10
 

@@ -363,6 +363,7 @@
         "timer_start": "Start",
         "timer_pause": "Pauza",
         "timer_paused": "Minutnik wstrzymany",
+        "timer_paused_unknown": "Pozostały czas nieznany: minutnik wstrzymano, zanim Home Assistant zobaczył go w trakcie odliczania. Wznów go raz, aby pokazać czas.",
         "timer_resume": "Wznów",
         "timer_cancel": "Anuluj",
         "brew_session": "WARZENIE",

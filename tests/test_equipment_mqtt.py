@@ -64,6 +64,24 @@ async def test_publish_is_recorded_and_only_acknowledged() -> None:
     assert state.messages["events"]["retain"] is False
 
 
+async def test_command_on_fallback_broker_returns_to_primary() -> None:
+    subscriber = _subscriber()
+    writer = _Writer()
+    writer.close = lambda: None
+    subscriber._writer = writer
+    subscriber.state.subscribed = True
+    subscriber.state.broker = "mqtt2.grainfather.com:8883/tls"
+    subscriber._endpoint_index = 1
+
+    with pytest.raises(ConnectionError, match="fallback broker"):
+        await subscriber.async_send_command("timer_cancel")
+    assert writer.written == []
+    assert subscriber._want_primary is True
+
+    subscriber._endpoint_index = 0
+    assert await subscriber.async_send_command("timer_cancel") == "Wstop"
+
+
 async def test_command_echo_shows_sender_and_raw_bytes() -> None:
     subscriber = _subscriber()
     writer = _Writer()

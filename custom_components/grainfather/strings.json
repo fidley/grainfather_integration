@@ -363,6 +363,7 @@
         "timer_start": "Start",
         "timer_pause": "Pause",
         "timer_paused": "Timer paused",
+        "timer_paused_unknown": "Remaining time unknown: the timer was paused before Home Assistant saw it running. Resume it once to show the time.",
         "timer_resume": "Resume",
         "timer_cancel": "Cancel",
         "brew_session": "BREW SESSION",

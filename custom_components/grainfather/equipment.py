@@ -219,6 +219,7 @@ class GrainfatherEquipmentMqttStatusSensor(GrainfatherEquipmentEntity, SensorEnt
             "chip_id": state.chip_id,
             "broker": state.broker,
             "last_error": state.last_error,
+            "primary_broker_error": state.primary_error,
             "last_topic": state.last_topic,
             "last_message_at": (
                 state.last_message_at.isoformat() if state.last_message_at else None

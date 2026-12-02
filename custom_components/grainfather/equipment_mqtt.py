@@ -47,6 +47,15 @@ _KEEPALIVE_SECONDS = 60
 _IDLE_BEFORE_PING_SECONDS = 45
 _PING_TIMEOUT_SECONDS = 15
 _RECONNECT_DELAY_SECONDS = 30
+# The G40 does not receive commands published on the fallback broker
+# (mqtt2), so a connection there retries the primary broker this often.
+_PRIMARY_RETRY_SECONDS = 300
+
+
+class _BackToPrimary(Exception):
+    """Leave the fallback broker to retry the primary one."""
+
+
 # Keep HA state attributes well below the recorder's 16 KiB limit.
 MAX_PAYLOAD_CHARS = 1500
 MAX_TOPICS = 8
@@ -114,6 +123,8 @@ class GrainfatherRawMqttState:
     subscribed: bool = False
     broker: str | None = None
     last_error: str | None = None
+    # Why the primary broker was last skipped (explains a fallback broker).
+    primary_error: str | None = None
     last_topic: str | None = None
     last_message_at: datetime | None = None
     message_count: int = 0
@@ -217,6 +228,8 @@ class GrainfatherRawMqttSubscriber:
         self._writer: asyncio.StreamWriter | None = None
         self._write_lock = asyncio.Lock()
         self._offline_check: asyncio.TimerHandle | None = None
+        self._endpoint_index = 0
+        self._want_primary = False
         self.state = GrainfatherRawMqttState(chip_id=self._chip_id)
 
     @property
@@ -267,22 +280,42 @@ class GrainfatherRawMqttSubscriber:
                 delay, self._on_update
             )
 
+    @property
+    def on_fallback_broker(self) -> bool:
+        return self.state.subscribed and self._endpoint_index > 0
+
     async def _run(self) -> None:
         while True:
-            for endpoint in self._endpoints:
+            for index, endpoint in enumerate(self._endpoints):
+                self._endpoint_index = index
                 try:
                     await self._connect_and_listen(endpoint)
                 except asyncio.CancelledError:
                     raise
+                except _BackToPrimary:
+                    pass
                 except Exception as err:  # noqa: BLE001 - reconnect boundary
                     self.state.last_error = f"{endpoint.label}: {err}"
+                    if index == 0:
+                        self.state.primary_error = self.state.last_error
                     _LOGGER.debug("Grainfather raw MQTT failed: %s", err)
                 finally:
                     self.state.connected = False
                     self.state.subscribed = False
                     self._cancel_offline_check()
                     self._on_update()
-            await asyncio.sleep(_RECONNECT_DELAY_SECONDS)
+                if self._want_primary:
+                    # Restart at the primary broker right away.
+                    self._want_primary = False
+                    break
+            else:
+                await asyncio.sleep(_RECONNECT_DELAY_SECONDS)
+
+    def _request_primary(self) -> None:
+        """Leave the fallback broker: commands sent there do not reach a G40."""
+        self._want_primary = True
+        if self._writer is not None:
+            self._writer.close()
 
     async def _connect_and_listen(self, endpoint: GrainfatherMqttEndpoint) -> None:
         ssl_context = client_context() if endpoint.use_tls else None
@@ -312,8 +345,7 @@ class GrainfatherRawMqttSubscriber:
             self.state.broker = endpoint.label
             self._on_update()
 
-            # QoS 1 so the broker passes on the publisher's QoS (diagnostics).
-            writer.write(_build_subscribe_packet(1, (self._topic,), qos=1))
+            writer.write(_build_subscribe_packet(1, (self._topic,)))
             await writer.drain()
             packet_type, _flags, body = await asyncio.wait_for(
                 _read_packet(reader), timeout=12
@@ -329,9 +361,25 @@ class GrainfatherRawMqttSubscriber:
             self._writer = writer
             self._schedule_offline_check()
             self._on_update()
-            _LOGGER.info("Grainfather raw MQTT subscribed to %s", self._topic)
+            _LOGGER.info(
+                "Grainfather raw MQTT subscribed to %s on %s",
+                self._topic,
+                endpoint.label,
+            )
+            # On the fallback broker, retry the primary one periodically.
+            retry_primary_at = (
+                asyncio.get_running_loop().time() + _PRIMARY_RETRY_SECONDS
+                if self._endpoint_index > 0
+                else None
+            )
 
             while True:
+                if (
+                    retry_primary_at is not None
+                    and asyncio.get_running_loop().time() >= retry_primary_at
+                ):
+                    self._want_primary = True
+                    raise _BackToPrimary
                 try:
                     packet = await asyncio.wait_for(
                         _read_packet(reader), timeout=_IDLE_BEFORE_PING_SECONDS
@@ -360,6 +408,13 @@ class GrainfatherRawMqttSubscriber:
             raise ConnectionError("G40 MQTT is not connected")
         if self.state.online() is False:
             raise ConnectionError("G40 is offline")
+        if self.on_fallback_broker:
+            self._request_primary()
+            raise ConnectionError(
+                f"Connected to the fallback broker ({self.state.broker}), where "
+                "commands do not reach the G40; reconnecting to the primary "
+                "broker, try again in a few seconds"
+            )
         topic = f"{device_topic(self._chip_id)}command"
         body = _encode_utf8(topic) + command.encode("utf-8")
         async with self._write_lock:

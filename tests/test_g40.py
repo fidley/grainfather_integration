@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
 import pytest
+from homeassistant.util import dt as dt_util
 
 from custom_components.grainfather.equipment_mqtt import (
     GrainfatherRawMqttSubscriber,
@@ -239,7 +241,9 @@ def test_build_command_matches_the_app_commands() -> None:
     assert build_command("confirm") == "D"
 
 
-def test_build_delayed_heat_command() -> None:
+def test_build_delayed_heat_command(monkeypatch) -> None:
+    # "HH:MM" uses the Home Assistant time zone; pin it like the capture.
+    monkeypatch.setattr(dt_util, "DEFAULT_TIME_ZONE", ZoneInfo("Europe/Warsaw"))
     now = datetime(2026, 12, 2, 8, 36, 40, tzinfo=UTC)
     # Same command the app sent for a 10:40 (UTC+1) heat start.
     assert build_command("set_delayed_heat", 1796204442, now=now) == "VD1796204442"
@@ -247,9 +251,10 @@ def test_build_delayed_heat_command() -> None:
         build_command("set_delayed_heat", "2026-12-02T10:40:42+01:00", now=now)
         == "VD1796204442"
     )
-    # "HH:MM" is the next occurrence in the HA time zone (UTC in tests).
-    assert build_command("set_delayed_heat", "09:40", now=now) == "VD1796204400"
-    assert build_command("set_delayed_heat", "08:00", now=now) == (
+    # "HH:MM" is the next occurrence in local time: 10:40 Warsaw = 09:40 UTC.
+    assert build_command("set_delayed_heat", "10:40", now=now) == "VD1796204400"
+    # 09:00 local has passed (it is 09:36 there), so it means tomorrow.
+    assert build_command("set_delayed_heat", "09:00", now=now) == (
         f"VD{int(datetime(2026, 12, 3, 8, 0, tzinfo=UTC).timestamp())}"
     )
     for value in (1796200000, 1796204442 + 86400, "25:00", "soon", None):

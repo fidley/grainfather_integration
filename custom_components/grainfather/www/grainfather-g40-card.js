@@ -705,6 +705,7 @@ class GrainfatherG40Card extends LitElement {
     .timer-controls button { padding: 6px 10px; border-radius: 8px; }
     .timer-controls button.armed { box-shadow: inset 0 0 0 2px #ffb020; }
     .timer-controls input { width: 64px; padding: 4px; border-radius: 6px; border: 1px solid var(--divider-color); background: transparent; color: inherit; }
+    .timer-controls input[type="time"] { width: auto; min-width: 7em; color-scheme: light dark; }
     .heading { font-size: 0.8em; letter-spacing: 0.15em; color: var(--secondary-text-color); padding-top: 6px; }
     .item { display: flex; justify-content: space-between; gap: 8px; background: var(--secondary-background-color); border-radius: 10px; padding: 10px 12px; }
     .item.strong { font-weight: 600; }

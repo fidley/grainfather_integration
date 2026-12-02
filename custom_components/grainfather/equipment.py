@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from homeassistant.components.binary_sensor import BinarySensorEntity
+from homeassistant.components.binary_sensor import (
+    BinarySensorDeviceClass,
+    BinarySensorEntity,
+)
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.helpers.device_registry import DeviceEntryType
@@ -19,7 +22,7 @@ from .const import (
     SYSTEM_EQUIPMENT_PROFILE_G40,
 )
 from .coordinator import GrainfatherDataUpdateCoordinator
-from .equipment_mqtt import GrainfatherRawMqttState
+from .equipment_mqtt import OFFLINE_AFTER_SECONDS, GrainfatherRawMqttState
 from .g40 import (
     G40_BINARY_SENSORS,
     G40_SENSORS,
@@ -216,6 +219,7 @@ class GrainfatherEquipmentMqttStatusSensor(GrainfatherEquipmentEntity, SensorEnt
             "chip_id": state.chip_id,
             "broker": state.broker,
             "last_error": state.last_error,
+            "primary_broker_error": state.primary_error,
             "last_topic": state.last_topic,
             "last_message_at": (
                 state.last_message_at.isoformat() if state.last_message_at else None
@@ -232,6 +236,12 @@ class GrainfatherEquipmentMqttStatusSensor(GrainfatherEquipmentEntity, SensorEnt
                 state.sent_command_at.isoformat() if state.sent_command_at else None
             ),
             "sent_command_count": state.sent_command_count,
+            "controller_online": state.online(),
+            "controller_last_seen_at": (
+                state.last_seen_at.isoformat() if state.last_seen_at else None
+            ),
+            "offline_after_seconds": OFFLINE_AFTER_SECONDS,
+            "timer_paused_remaining": state.timer_paused_remaining,
         }
 
 
@@ -264,6 +274,12 @@ class GrainfatherEquipmentMqttLastMessageSensor(
 
 class GrainfatherG40Entity(GrainfatherEquipmentEntity):
     """Value decoded from the latest G40 MQTT event."""
+
+    @property
+    def available(self) -> bool:
+        # Hide the last event's values once the controller is offline.
+        state = self._mqtt_state()
+        return super().available and (state is None or state.online() is not False)
 
     def _event(self) -> dict[str, Any] | None:
         state = self._mqtt_state()
@@ -324,6 +340,34 @@ class GrainfatherG40BinarySensor(GrainfatherG40Entity, BinarySensorEntity):
     def is_on(self) -> bool | None:
         event = self._event()
         return self._description.value_fn(event) if event is not None else None
+
+
+class GrainfatherG40OnlineBinarySensor(GrainfatherEquipmentEntity, BinarySensorEntity):
+    """Whether the G40 controller itself is online (needs Live MQTT)."""
+
+    _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator, entry, equipment_id: int) -> None:
+        super().__init__(
+            coordinator, entry, equipment_id, "g40_online", "Controller Online"
+        )
+
+    @property
+    def is_on(self) -> bool | None:
+        state = self._mqtt_state()
+        return state.online() if state else None
+
+    def _extra_attributes(self) -> dict[str, Any] | None:
+        state = self._mqtt_state()
+        if state is None:
+            return None
+        return {
+            "last_seen_at": (
+                state.last_seen_at.isoformat() if state.last_seen_at else None
+            ),
+            "status_payload": state.device_online,
+        }
 
 
 class GrainfatherG40LastCommandSensor(GrainfatherEquipmentEntity, SensorEntity):
@@ -408,10 +452,16 @@ def build_equipment_binary_sensors(
     for profile in coordinator.data.brewing_equipment:
         if profile.equipment_id is None or not supports_live_mqtt(profile):
             continue
-        for description in G40_BINARY_SENSORS:
-            entity = GrainfatherG40BinarySensor(
+        candidates: list[BinarySensorEntity] = [
+            GrainfatherG40OnlineBinarySensor(coordinator, entry, profile.equipment_id)
+        ]
+        candidates.extend(
+            GrainfatherG40BinarySensor(
                 coordinator, entry, profile.equipment_id, description
             )
+            for description in G40_BINARY_SENSORS
+        )
+        for entity in candidates:
             if entity.unique_id in known_unique_ids:
                 continue
             known_unique_ids.add(entity.unique_id)

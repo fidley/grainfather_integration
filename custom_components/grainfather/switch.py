@@ -9,7 +9,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_ON
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.restore_state import RestoreEntity
+from homeassistant.helpers.restore_state import RestoredExtraData, RestoreEntity
 
 from .const import DOMAIN
 from .coordinator import GrainfatherDataUpdateCoordinator
@@ -75,6 +75,22 @@ class GrainfatherEquipmentMqttSwitch(
         if (last := await self.async_get_last_state()) and last.state == STATE_ON:
             self._enabled = True
             await self._async_sync_subscription()
+            # Paused events lack the remaining time; bring back what was
+            # known before the restart.
+            extra = await self.async_get_last_extra_data()
+            snapshot = extra.as_dict() if extra else {}
+            state = self._mqtt_state()
+            if state is not None and snapshot.get("chip_id") == state.chip_id:
+                state.restore_timer(snapshot)
+                self.coordinator.async_update_listeners()
+
+    @property
+    def extra_restore_state_data(self) -> RestoredExtraData | None:
+        state = self._mqtt_state()
+        snapshot = state.timer_snapshot() if state else None
+        if snapshot is None:
+            return None
+        return RestoredExtraData({"chip_id": state.chip_id, **snapshot})
 
     async def async_will_remove_from_hass(self) -> None:
         await self._async_stop()

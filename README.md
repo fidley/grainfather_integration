@@ -244,11 +244,14 @@ arrives:
   as attributes.
 
 Each message also fires a `grainfather_mqtt_message` event (`chip_id`,
-`topic`, `payload`), which you can watch under **Developer Tools > Events**.
+`topic`, `payload`, plus `broker`, `qos`, `retain`, the raw command bytes as
+`raw` and `from_home_assistant` for commands Home Assistant sent itself),
+which you can watch under **Developer Tools > Events**.
 From the latest `events` message the G40 also gets decoded, read-only entities:
 *Current Temperature*, *Target Temperature*, *Temperature Probe 1/2*,
 *Control Mode* (`temperature` / `power`), *Heating Power*, *Power Setting*,
-*Timer Start*, *Timer End*, *Timer Duration*, the binary sensors *Heating*,
+*Timer Start*, *Timer End*, *Timer Duration*, *Timer Type* (`off` / `timer` /
+`delayed_heat` / `paused`), *Delayed Heat Start*, the binary sensors *Heating*,
 *Pump* and *Timer Active*, and diagnostics for boil temperature, firmware,
 Wi-Fi signal and network. *Last App Command* shows the last command another
 client (such as the app) sent, decoded in its attributes, for example
@@ -257,6 +260,12 @@ client (such as the app) sent, decoded in its attributes, for example
 `Wpause` / `Wplay` / `Wstop`. The decoding comes
 from live captures and is not official; see [docs/api.md](docs/api.md#g40-mqtt-messages-observed).
 The controller may only publish while the Grainfather app is open.
+
+*Controller Online* (diagnostic) turns off when the G40 publishes `false` on
+its `status` topic, or when no event arrives for 10 minutes (events carry the
+controller clock `tN`, so an old retained event does not count). While the
+controller is offline, the decoded G40 entities are unavailable instead of
+keeping the last values, and `grainfather.g40_command` is refused.
 
 #### Controlling the G40
 
@@ -272,7 +281,8 @@ like the buttons in the Grainfather app:
 | `set_control_mode` | `temperature` / `power` | `L1` / `L2` |
 | `set_power` | 0–100 (%) | `O10` |
 | `set_timer` | 1–999 (minutes) | `VT65` |
-| `timer_pause` / `timer_resume` / `timer_cancel` | | `Wpause` / `Wplay` / `Wstop` |
+| `timer_pause` / `timer_resume` / `timer_cancel` | | `Wpause` / `Wplay` / `Wstop` (`timer_cancel` also cancels a delayed heat) |
+| `set_delayed_heat` | Heat start: epoch seconds, ISO datetime or `HH:MM` (next occurrence, HA time zone); within 24 h | `VD1796204442` |
 | `confirm` | | `D` (*SET*) |
 
 ```yaml
@@ -298,12 +308,16 @@ take a few minutes.
 
 `custom:grainfather-g40-card` shows the G40 like the Grainfather app: current
 and target temperature, timer countdown, heat bar, and the **PUMP**, **▲**,
-**SET**, **▼** and **HEAT** buttons, plus control mode and timer controls.
+**SET**, **▼** and **HEAT** buttons, plus control mode, timer and delayed heat
+controls (pick a start time and press **Schedule** twice; *Cancel* sends
+`Wstop`, like the app).
 Below it shows the brew session with its mash steps and boil, but only when
 the G40 itself reports that session (the `sId` in its events matches the brew
 session ID); otherwise it shows that no session is linked. Then come the
-device settings, alerts and Wi-Fi details. The card can turn on *Live MQTT* and
-*Remote Control* for you; the buttons stay disabled until both are on.
+device settings, alerts and Wi-Fi details. The card can turn *Live MQTT* on and
+off and enable *Remote Control* for you; the buttons stay disabled until both are on.
+When the G40 is offline (see *Controller Online*), the card shows
+*G40 offline* with the time it was last seen and hides the last values.
 Heating needs a second press on **HEAT** to turn on, and rapid ▲/▼ presses are
 sent as one command.
 
@@ -713,6 +727,39 @@ brew session and device settings.
   graphs) only when the device's *Active Charge* sensor has a value. Devices
   with no fermenting batch show "No active session". *Active Charge* now also
   covers controllers that are linked only through the session's device list.
+- G40 offline handling: a new *Controller Online* binary sensor; decoded G40
+  entities turn unavailable and the G40 card shows *G40 offline* instead of
+  the last values when the controller reports `status` false or sends no
+  event for 10 minutes. Commands are refused while it is offline. The G40
+  card can now also turn *Live MQTT* off.
+- The G40 card's `sA` alert is labelled *Session Alerts* (it was wrongly
+  shown as *Sparge Alert*).
+- G40 delayed heat: new *Timer Type* and *Delayed Heat Start* sensors, the
+  app's `VD…` command is decoded, and the G40 card counts down to the heat
+  start with a *Cancel* button (`Wstop`, as the app sends). *Timer Active* and the timer sensors now
+  only cover the normal timer.
+- G40 delayed heat can be scheduled: new `set_delayed_heat` action for
+  `grainfather.g40_command` and a *Delayed heat* row on the G40 card (two
+  presses on *Schedule*, like **HEAT**).
+- *Last App Command* decodes the app's `R…` brew session start (session ID,
+  volumes, boil additions, mash steps, strike temperature); see
+  [docs/api.md](docs/api.md#session-start-r-observed).
+- New G40 sensors from the event's session section: *Brew Session ID*,
+  *Stage* (`prepare`, other stages as their raw letter), *Stage Step* and
+  *Interaction Code* (diagnostic). The G40 card shows *Prepare* with the
+  strike water target while the G40 is in that stage.
+- The G40 card shows the active session (name, recipe and `#ID`) at the top
+  while the G40 reports one (`sId` not 0).
+- A paused G40 timer (`tS` 3) keeps its remaining time on the card (shown in
+  amber, with *Resume* / *Cancel*) instead of blanking it; *Timer Type*
+  reports `paused` and *MQTT Status* has a `timer_paused_remaining` attribute.
+  The timer is kept over a Home Assistant restart (in the *Live MQTT*
+  switch's restore data), so a timer paused across a restart still shows.
+- G40 commands go through the primary broker `mqtt.grainfather.com`: the G40
+  does not receive commands published on the fallback `mqtt2`. On the
+  fallback broker a command is refused and the integration reconnects to the
+  primary right away (and retries it every 5 minutes). *MQTT Status* shows
+  why the primary was skipped in `primary_broker_error`.
 
 ### 0.1.10
 

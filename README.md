@@ -279,9 +279,9 @@ like the buttons in the Grainfather app:
 | `set_control_mode` | `temperature` / `power` | `L1` / `L2` |
 | `set_power` | 0–100 (%) | `O10` |
 | `set_timer` | 1–999 (minutes) | `VT65` |
-| `timer_pause` / `timer_resume` / `timer_cancel` | | `Wpause` / `Wplay` / `Wstop` |
+| `timer_pause` / `timer_resume` / `timer_cancel` | | `Wpause` / `Wplay` / `Wstop` (`timer_cancel` also cancels a delayed heat) |
 | `set_delayed_heat` | Heat start: epoch seconds, ISO datetime or `HH:MM` (next occurrence, HA time zone); within 24 h | `VD1796204442` |
-| `confirm` | | `D` (*SET*; also cancels a delayed heat) |
+| `confirm` | | `D` (*SET*) |
 
 ```yaml
 action: grainfather.g40_command
@@ -307,8 +307,8 @@ take a few minutes.
 `custom:grainfather-g40-card` shows the G40 like the Grainfather app: current
 and target temperature, timer countdown, heat bar, and the **PUMP**, **▲**,
 **SET**, **▼** and **HEAT** buttons, plus control mode, timer and delayed heat
-controls (pick a start time and press **Schedule** twice; *Cancel (SET)*
-cancels it).
+controls (pick a start time and press **Schedule** twice; *Cancel* sends
+`Wstop`, like the app).
 Below it shows the brew session with its mash steps and boil, but only when
 the G40 itself reports that session (the `sId` in its events matches the brew
 session ID); otherwise it shows that no session is linked. Then come the
@@ -734,7 +734,7 @@ brew session and device settings.
   shown as *Sparge Alert*).
 - G40 delayed heat: new *Timer Type* and *Delayed Heat Start* sensors, the
   app's `VD…` command is decoded, and the G40 card counts down to the heat
-  start with a *Cancel (SET)* button. *Timer Active* and the timer sensors now
+  start with a *Cancel* button (`Wstop`, as the app sends). *Timer Active* and the timer sensors now
   only cover the normal timer.
 - G40 delayed heat can be scheduled: new `set_delayed_heat` action for
   `grainfather.g40_command` and a *Delayed heat* row on the G40 card (two

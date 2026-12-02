@@ -453,7 +453,7 @@ not JSON:
 | `H1` / `H0` | Heating on / off |
 | `P1` / `P0` | Pump on / off |
 | `VT65` | Start or edit the timer, 65 minutes |
-| `VD1796204442` | Delayed heat: start heating at this time (epoch seconds). *SET* (`D`) on the controller cancels it |
+| `VD1796204442` | Delayed heat: start heating at this time (epoch seconds). The app cancels it with `Wstop` (both its *Cancel* and *SET* buttons) |
 | `Wpause` / `Wplay` / `Wstop` | Pause / resume / cancel the timer |
 | `D` | Confirm (*SET* on the controller screen) |
 | `K` | Cancel the current brew session |

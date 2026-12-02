@@ -395,7 +395,7 @@
         "alert_session": "Alerty sesji",
         "delayed_heat": "Opóźnione grzanie",
         "delayed_heat_at": "Grzanie startuje o {time}",
-        "delayed_heat_cancel": "Anuluj (SET)",
+        "delayed_heat_cancel": "Anuluj",
         "delayed_heat_set": "Zaplanuj",
         "delayed_heat_time": "Godzina startu grzania",
         "delayed_heat_confirm": "Naciśnij ponownie Zaplanuj, aby uruchomić grzanie o {time}",

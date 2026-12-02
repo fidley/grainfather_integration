@@ -395,7 +395,7 @@
         "alert_session": "Sitzungshinweise",
         "delayed_heat": "Verzögertes Heizen",
         "delayed_heat_at": "Heizen startet um {time}",
-        "delayed_heat_cancel": "Abbrechen (SET)",
+        "delayed_heat_cancel": "Abbrechen",
         "delayed_heat_set": "Planen",
         "delayed_heat_time": "Heizbeginn",
         "delayed_heat_confirm": "Erneut auf Planen drücken, um das Heizen um {time} zu starten",

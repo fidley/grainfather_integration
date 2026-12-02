@@ -256,5 +256,5 @@ g40_command:
         (0–100) for set_power, minutes (1–999) for set_timer, "temperature" /
         "power" for set_control_mode, or the heat start for set_delayed_heat
         (epoch seconds, an ISO datetime or "HH:MM" for the next occurrence,
-        within 24 hours). confirm (SET) cancels a delayed heat.
+        within 24 hours). timer_cancel cancels a delayed heat.
       example: 66.5

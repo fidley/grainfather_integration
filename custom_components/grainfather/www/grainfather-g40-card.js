@@ -478,7 +478,7 @@ class GrainfatherG40Card extends LitElement {
           <div class="timer-controls">
             ${delayedStart ? html`
               <span>${_t(this.hass, 'delayed_heat_at', { time: this._clockTime(delayedStart * 1000) })}</span>
-              <button ?disabled=${!canControl} @click=${() => this._call('confirm')}>${_t(this.hass, 'delayed_heat_cancel')}</button>
+              <button ?disabled=${!canControl} @click=${() => this._call('timer_cancel')}>${_t(this.hass, 'delayed_heat_cancel')}</button>
             ` : html`
               <input type="time" .value=${this._delayTime}
                 aria-label=${_t(this.hass, 'delayed_heat_time')}

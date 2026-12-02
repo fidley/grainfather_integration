@@ -395,7 +395,7 @@
         "alert_session": "Session Alerts",
         "delayed_heat": "Delayed heat",
         "delayed_heat_at": "Heating starts at {time}",
-        "delayed_heat_cancel": "Cancel (SET)",
+        "delayed_heat_cancel": "Cancel",
         "delayed_heat_set": "Schedule",
         "delayed_heat_time": "Heat start time",
         "delayed_heat_confirm": "Press Schedule again to start heating at {time}",

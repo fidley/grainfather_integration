@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
-from zoneinfo import ZoneInfo
 
 import pytest
 from homeassistant.util import dt as dt_util
@@ -224,6 +223,34 @@ def test_subscriber_keeps_full_event_and_last_command() -> None:
     assert subscriber.state.last_topic == "command"
 
 
+def test_paused_timer_keeps_remaining_time() -> None:
+    subscriber = GrainfatherRawMqttSubscriber(
+        user_id=1, chip_id=CHIP, on_update=lambda: None
+    )
+    topic = f"devices/{CHIP}/events"
+
+    def send(tS, tET, tN):
+        data = {**EVENT["data"], "tS": tS, "tST": 1796204724, "tET": tET, "tN": tN}
+        subscriber.record(topic, json.dumps({**EVENT, "data": data}).encode())
+
+    send(1, 1796208324, 1796204724000)  # 60-minute timer running
+    # Captured 09:51:10Z after "Wpause": tS 3, tET 0, start unchanged.
+    send(3, 0, 1796205070911)
+    paused = subscriber.state.timer_paused_remaining
+    assert paused == pytest.approx(3600 - 346.911)
+    values = _values(subscriber.state.last_event)
+    assert values["timer_type"] == "paused"
+    assert values["timer_active"] is False
+    assert values["timer_start"] == datetime(2026, 12, 2, 9, 45, 24, tzinfo=UTC)
+    assert values["timer_end"] is None
+    send(3, 0, 1796205370911)  # Later paused events keep the frozen value.
+    assert subscriber.state.timer_paused_remaining == paused
+    send(1, 1796211000, 1796205400000)  # Resumed.
+    assert subscriber.state.timer_paused_remaining is None
+    send(0, 0, 1796205500000)
+    assert subscriber.state.timer_end is None
+
+
 def test_build_command_matches_the_app_commands() -> None:
     assert build_command("set_target_temperature", 26) == "T26.00"
     assert build_command("set_target_temperature", "27.5") == "T27.50"
@@ -241,9 +268,7 @@ def test_build_command_matches_the_app_commands() -> None:
     assert build_command("confirm") == "D"
 
 
-def test_build_delayed_heat_command(monkeypatch) -> None:
-    # "HH:MM" uses the Home Assistant time zone; pin it like the capture.
-    monkeypatch.setattr(dt_util, "DEFAULT_TIME_ZONE", ZoneInfo("Europe/Warsaw"))
+def test_build_delayed_heat_command() -> None:
     now = datetime(2026, 12, 2, 8, 36, 40, tzinfo=UTC)
     # Same command the app sent for a 10:40 (UTC+1) heat start.
     assert build_command("set_delayed_heat", 1796204442, now=now) == "VD1796204442"
@@ -251,11 +276,17 @@ def test_build_delayed_heat_command(monkeypatch) -> None:
         build_command("set_delayed_heat", "2026-12-02T10:40:42+01:00", now=now)
         == "VD1796204442"
     )
-    # "HH:MM" is the next occurrence in local time: 10:40 Warsaw = 09:40 UTC.
-    assert build_command("set_delayed_heat", "10:40", now=now) == "VD1796204400"
-    # 09:00 local has passed (it is 09:36 there), so it means tomorrow.
-    assert build_command("set_delayed_heat", "09:00", now=now) == (
-        f"VD{int(datetime(2026, 12, 3, 8, 0, tzinfo=UTC).timestamp())}"
+    # "HH:MM" is the next occurrence in the Home Assistant time zone, whatever
+    # the test harness sets it to.
+    zone = dt_util.get_default_time_zone()
+    local_now = datetime(2026, 12, 2, 9, 36, 40, tzinfo=zone)
+    later_today = datetime(2026, 12, 2, 10, 40, tzinfo=zone)
+    tomorrow = datetime(2026, 12, 3, 9, 0, tzinfo=zone)
+    assert build_command("set_delayed_heat", "10:40", now=local_now) == (
+        f"VD{int(later_today.timestamp())}"
+    )
+    assert build_command("set_delayed_heat", "09:00", now=local_now) == (
+        f"VD{int(tomorrow.timestamp())}"
     )
     for value in (1796200000, 1796204442 + 86400, "25:00", "soon", None):
         with pytest.raises(ValueError):

@@ -240,6 +240,7 @@ class GrainfatherEquipmentMqttStatusSensor(GrainfatherEquipmentEntity, SensorEnt
                 state.last_seen_at.isoformat() if state.last_seen_at else None
             ),
             "offline_after_seconds": OFFLINE_AFTER_SECONDS,
+            "timer_paused_remaining": state.timer_paused_remaining,
         }
 
 

@@ -362,6 +362,7 @@
         "timer_minutes": "Timer minutes",
         "timer_start": "Start",
         "timer_pause": "Pause",
+        "timer_paused": "Timer paused",
         "timer_resume": "Resume",
         "timer_cancel": "Cancel",
         "brew_session": "BREW SESSION",

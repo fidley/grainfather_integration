@@ -362,6 +362,7 @@
         "timer_minutes": "Minuty",
         "timer_start": "Start",
         "timer_pause": "Pauza",
+        "timer_paused": "Minutnik wstrzymany",
         "timer_resume": "Wznów",
         "timer_cancel": "Anuluj",
         "brew_session": "WARZENIE",

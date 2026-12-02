@@ -332,11 +332,16 @@ class GrainfatherG40Card extends LitElement {
     const timerKind = _num(data.tS);
     const timerEnd = _num(data.tET);
     const timerRunning = timerKind === 1 && timerEnd;
+    // Paused ("tS" 3): the event has no remaining time; the integration keeps
+    // the value from the moment of the pause.
+    const timerPaused = timerKind === 3;
+    const pausedRemaining = timerPaused ? _num(attrs.timer_paused_remaining) : null;
     // Delayed heat ("tS" 2): "tST" is when heating starts.
     const delayedStart = timerKind === 2 ? _num(data.tST) : null;
     const nowSeconds = this._now / 1000;
     const remaining = timerRunning ? timerEnd - nowSeconds
-      : delayedStart ? delayedStart - nowSeconds : null;
+      : timerPaused ? pausedRemaining
+        : delayedStart ? delayedStart - nowSeconds : null;
     const heatPercent = this._mode === 'power' ? _num(data.cP) : _num(data.hO);
     const stageCode = session.sS && session.sS !== '--' ? String(session.sS) : null;
     const stage = stageCode && /^A\d+$/.test(stageCode) ? _t(this.hass, 'stage_prepare') : stageCode;
@@ -393,9 +398,9 @@ class GrainfatherG40Card extends LitElement {
                 <span class="mid">${shownTarget}</span><span class="unit">${this._mode === 'power' ? '%' : unit}</span>
                 <div class="label">${_t(this.hass, this._mode === 'power' ? 'power' : 'target_temp')}</div>
               </div>
-              <div class="timer">
-                <span class="mid">${remaining !== null ? _clock(remaining) : '- -'}</span>
-                <div class="label">${_t(this.hass, delayedStart ? 'delayed_heat' : 'timer')}</div>
+              <div class="timer ${timerPaused ? 'paused' : ''}">
+                <span class="mid">${remaining !== null ? _clock(remaining) : timerPaused ? '⏸' : '- -'}</span>
+                <div class="label">${_t(this.hass, delayedStart ? 'delayed_heat' : timerPaused ? 'timer_paused' : 'timer')}</div>
               </div>
             </div>
           </div>
@@ -424,7 +429,7 @@ class GrainfatherG40Card extends LitElement {
           </button>` : nothing}
 
         ${this._config.show_controls
-          ? this._renderControls(controlSwitch, controlOn, canControl, timerRunning, delayedStart)
+          ? this._renderControls(controlSwitch, controlOn, canControl, timerRunning || timerPaused, timerPaused, delayedStart)
           : nothing}
         ${this._error ? html`<div class="hint error">${this._error}</div>` : nothing}
         ${this._config.show_session ? this._renderSession(session, unit, settings) : nothing}
@@ -435,7 +440,7 @@ class GrainfatherG40Card extends LitElement {
     `;
   }
 
-  _renderControls(controlSwitch, controlOn, canControl, timerRunning, delayedStart) {
+  _renderControls(controlSwitch, controlOn, canControl, timerRunning, timerPaused, delayedStart) {
     if (!controlSwitch) return nothing;
     if (!controlOn) {
       return html`
@@ -461,8 +466,9 @@ class GrainfatherG40Card extends LitElement {
           <span>${_t(this.hass, 'timer')}</span>
           <div class="timer-controls">
             ${timerRunning ? html`
-              <button ?disabled=${!canControl} @click=${() => this._call('timer_pause')}>${_t(this.hass, 'timer_pause')}</button>
-              <button ?disabled=${!canControl} @click=${() => this._call('timer_resume')}>${_t(this.hass, 'timer_resume')}</button>
+              ${timerPaused
+                ? html`<button ?disabled=${!canControl} @click=${() => this._call('timer_resume')}>${_t(this.hass, 'timer_resume')}</button>`
+                : html`<button ?disabled=${!canControl} @click=${() => this._call('timer_pause')}>${_t(this.hass, 'timer_pause')}</button>`}
               <button ?disabled=${!canControl} @click=${() => this._call('timer_cancel')}>${_t(this.hass, 'timer_cancel')}</button>
             ` : html`
               <input type="number" min="1" max="999" .value=${String(this._timerMinutes)}
@@ -683,6 +689,7 @@ class GrainfatherG40Card extends LitElement {
     .percent { font-size: 0.75em; color: #ff5a4f; }
     .bottom { display: flex; justify-content: space-around; padding-top: 6px; text-align: center; }
     .timer { border-left: 1px solid #333; padding-left: 16px; }
+    .timer.paused .mid { color: #ffb020; }
     .buttons { display: flex; justify-content: space-between; align-items: center; padding: 12px 4px 4px; }
     button { font: inherit; cursor: pointer; border: none; color: #fff; background: #2b2d30; }
     button:disabled { opacity: 0.4; cursor: default; }

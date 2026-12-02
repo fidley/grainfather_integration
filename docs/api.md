@@ -415,8 +415,8 @@ the Grainfather app or are arithmetically consistent; the rest are guesses.
 | `data.cM` | Control mode, `1` temperature, `2` power (matches `L1`/`L2`) | ✓ |
 | `data.hO` | Heating power in temperature mode | ✓ (app user) |
 | `data.cP` | Power setting in power mode, % (set with `O<percent>`) | ✓ (app user) |
-| `data.tS` | Timer type: `0` off, `1` timer (after `VT65`), `2` delayed heat (after `VD…`) | ✓ |
-| `data.tST`, `data.tET` | Only present while a timer runs. Timer: start / end, epoch seconds; `tET − tST` = 3899 s for a 65-minute timer. Delayed heat: `tST` is the scheduled heat start, `tET` the time it was set (so `tST > tET`) | ✓ |
+| `data.tS` | Timer type: `0` off, `1` timer (after `VT65`), `2` delayed heat (after `VD…`), `3` timer paused (after `Wpause`) | ✓ |
+| `data.tST`, `data.tET` | Only present while a timer runs. Timer: start / end, epoch seconds; `tET − tST` = 3899 s for a 65-minute timer. Paused: `tST` keeps the start, `tET` is `0`, so the remaining time is not reported (the integration keeps it from the last running event). Delayed heat: `tST` is the scheduled heat start, `tET` the time it was set (so `tST > tET`) | ✓ |
 | `data.tN` | Controller clock, epoch milliseconds (matches event time) | ✓ |
 | `data.aB`, `pD`, `fM` | Unknown | |
 | `session.sId` | Brew session ID the G40 runs (same as in `R…`), `0` idle | ✓ |

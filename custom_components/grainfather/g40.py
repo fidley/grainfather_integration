@@ -27,8 +27,10 @@ from homeassistant.util import dt as dt_util
 # Control mode: "cM" in events; set by the app with the "L<n>" command.
 G40_CONTROL_MODES = {1: "temperature", 2: "power"}
 # Timer type: "tS" in events. With a delayed heat timer ("VD<epoch>"), "tST"
-# is the scheduled heat start and "tET" the time it was set.
-G40_TIMER_TYPES = {0: "off", 1: "timer", 2: "delayed_heat"}
+# is the scheduled heat start and "tET" the time it was set. While paused
+# ("Wpause"), "tST" keeps the start and "tET" is 0, so the remaining time is
+# not in the event.
+G40_TIMER_TYPES = {0: "off", 1: "timer", 2: "delayed_heat", 3: "paused"}
 
 _ON_OFF = {"0": False, "1": True}
 _TIMER_ACTIONS = {"pause": "pause", "play": "resume", "stop": "cancel"}
@@ -341,13 +343,12 @@ def build_command(
     raise ValueError(f"Unsupported G40 action: {action}")
 
 
-def _timestamp(
-    key: str, kind: str = "timer"
-) -> Callable[[dict[str, Any]], datetime | None]:
-    """Epoch seconds in the data section, only while that timer type runs."""
+def _timestamp(key: str, *kinds: str) -> Callable[[dict[str, Any]], datetime | None]:
+    """Epoch seconds in the data section, only for the given timer types."""
+    kinds = kinds or ("timer",)
 
     def _value(event: dict[str, Any]) -> datetime | None:
-        if timer_type(event) != kind:
+        if timer_type(event) not in kinds:
             return None
         seconds = _number(_section(event, "data").get(key))
         if not seconds:
@@ -355,6 +356,19 @@ def _timestamp(
         return datetime.fromtimestamp(seconds, UTC)
 
     return _value
+
+
+def timer_end(event: dict[str, Any] | None) -> float | None:
+    """End of a running timer ("tS" 1) in epoch seconds."""
+    if timer_type(event) != "timer":
+        return None
+    return _number(_section(event, "data").get("tET")) or None
+
+
+def event_time(event: dict[str, Any] | None) -> float | None:
+    """Controller clock ("tN", epoch ms) in epoch seconds."""
+    millis = _number(_section(event, "data").get("tN"))
+    return millis / 1000 if millis else None
 
 
 def _timer_minutes(event: dict[str, Any]) -> float | None:
@@ -499,7 +513,7 @@ G40_SENSORS: tuple[G40SensorDescription, ...] = (
     G40SensorDescription(
         key="timer_start",
         name="Timer Start",
-        value_fn=_timestamp("tST"),
+        value_fn=_timestamp("tST", "timer", "paused"),
         device_class=SensorDeviceClass.TIMESTAMP,
     ),
     G40SensorDescription(

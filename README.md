@@ -249,7 +249,7 @@ From the latest `events` message the G40 also gets decoded, read-only entities:
 *Current Temperature*, *Target Temperature*, *Temperature Probe 1/2*,
 *Control Mode* (`temperature` / `power`), *Heating Power*, *Power Setting*,
 *Timer Start*, *Timer End*, *Timer Duration*, *Timer Type* (`off` / `timer` /
-`delayed_heat`), *Delayed Heat Start*, the binary sensors *Heating*,
+`delayed_heat` / `paused`), *Delayed Heat Start*, the binary sensors *Heating*,
 *Pump* and *Timer Active*, and diagnostics for boil temperature, firmware,
 Wi-Fi signal and network. *Last App Command* shows the last command another
 client (such as the app) sent, decoded in its attributes, for example
@@ -748,6 +748,9 @@ brew session and device settings.
   strike water target while the G40 is in that stage.
 - The G40 card shows the active session (name, recipe and `#ID`) at the top
   while the G40 reports one (`sId` not 0).
+- A paused G40 timer (`tS` 3) keeps its remaining time on the card (shown in
+  amber, with *Resume* / *Cancel*) instead of blanking it; *Timer Type*
+  reports `paused` and *MQTT Status* has a `timer_paused_remaining` attribute.
 
 ### 0.1.10
 

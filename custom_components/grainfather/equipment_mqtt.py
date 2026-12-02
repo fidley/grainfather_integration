@@ -32,7 +32,7 @@ from .esp_mqtt import (
     _read_packet,
 )
 from .esp_runtime import device_topic, mqtt_credentials
-from .g40 import G40_ACTIONS, build_command
+from .g40 import G40_ACTIONS, build_command, event_time, timer_end, timer_type
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -76,6 +76,23 @@ def _event_time(event: dict[str, Any], received_at: datetime) -> datetime:
     return min(produced, received_at)
 
 
+def _track_timer(
+    state: GrainfatherRawMqttState, event: dict[str, Any], received_at: datetime
+) -> None:
+    kind = timer_type(event)
+    if kind == "timer":
+        state.timer_end = timer_end(event)
+        state.timer_paused_remaining = None
+    elif kind == "paused":
+        # Freeze once, at the first paused event (sent right after "Wpause").
+        if state.timer_paused_remaining is None and state.timer_end is not None:
+            paused_at = event_time(event) or received_at.timestamp()
+            state.timer_paused_remaining = max(0.0, state.timer_end - paused_at)
+    elif kind is not None:
+        state.timer_end = None
+        state.timer_paused_remaining = None
+
+
 @dataclass(slots=True)
 class GrainfatherRawMqttState:
     """What the passive subscriber has observed for one chip."""
@@ -103,6 +120,10 @@ class GrainfatherRawMqttState:
     device_online_at: datetime | None = None
     # Latest sign of life: an event's production time or a "status" true.
     last_seen_at: datetime | None = None
+    # End of the running timer (epoch s) and, while paused, the seconds that
+    # were left: paused events carry neither.
+    timer_end: float | None = None
+    timer_paused_remaining: float | None = None
 
     def online(self, now: datetime | None = None) -> bool | None:
         """Whether the controller itself is reachable; None while unknown."""
@@ -350,6 +371,7 @@ class GrainfatherRawMqttSubscriber:
                 if isinstance(event, dict):
                     state.last_event = event
                     state.last_event_at = now
+                    _track_timer(state, event, now)
                     produced = _event_time(event, now)
                     if state.last_seen_at is None or produced > state.last_seen_at:
                         state.last_seen_at = produced

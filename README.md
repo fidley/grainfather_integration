@@ -248,7 +248,8 @@ Each message also fires a `grainfather_mqtt_message` event (`chip_id`,
 From the latest `events` message the G40 also gets decoded, read-only entities:
 *Current Temperature*, *Target Temperature*, *Temperature Probe 1/2*,
 *Control Mode* (`temperature` / `power`), *Heating Power*, *Power Setting*,
-*Timer Start*, *Timer End*, *Timer Duration*, the binary sensors *Heating*,
+*Timer Start*, *Timer End*, *Timer Duration*, *Timer Type* (`off` / `timer` /
+`delayed_heat`), *Delayed Heat Start*, the binary sensors *Heating*,
 *Pump* and *Timer Active*, and diagnostics for boil temperature, firmware,
 Wi-Fi signal and network. *Last App Command* shows the last command another
 client (such as the app) sent, decoded in its attributes, for example
@@ -279,7 +280,8 @@ like the buttons in the Grainfather app:
 | `set_power` | 0–100 (%) | `O10` |
 | `set_timer` | 1–999 (minutes) | `VT65` |
 | `timer_pause` / `timer_resume` / `timer_cancel` | | `Wpause` / `Wplay` / `Wstop` |
-| `confirm` | | `D` (*SET*) |
+| `set_delayed_heat` | Heat start: epoch seconds, ISO datetime or `HH:MM` (next occurrence, HA time zone); within 24 h | `VD1796204442` |
+| `confirm` | | `D` (*SET*; also cancels a delayed heat) |
 
 ```yaml
 action: grainfather.g40_command
@@ -304,7 +306,9 @@ take a few minutes.
 
 `custom:grainfather-g40-card` shows the G40 like the Grainfather app: current
 and target temperature, timer countdown, heat bar, and the **PUMP**, **▲**,
-**SET**, **▼** and **HEAT** buttons, plus control mode and timer controls.
+**SET**, **▼** and **HEAT** buttons, plus control mode, timer and delayed heat
+controls (pick a start time and press **Schedule** twice; *Cancel (SET)*
+cancels it).
 Below it shows the brew session with its mash steps and boil, but only when
 the G40 itself reports that session (the `sId` in its events matches the brew
 session ID); otherwise it shows that no session is linked. Then come the
@@ -726,6 +730,24 @@ brew session and device settings.
   the last values when the controller reports `status` false or sends no
   event for 10 minutes. Commands are refused while it is offline. The G40
   card can now also turn *Live MQTT* off.
+- The G40 card's `sA` alert is labelled *Session Alerts* (it was wrongly
+  shown as *Sparge Alert*).
+- G40 delayed heat: new *Timer Type* and *Delayed Heat Start* sensors, the
+  app's `VD…` command is decoded, and the G40 card counts down to the heat
+  start with a *Cancel (SET)* button. *Timer Active* and the timer sensors now
+  only cover the normal timer.
+- G40 delayed heat can be scheduled: new `set_delayed_heat` action for
+  `grainfather.g40_command` and a *Delayed heat* row on the G40 card (two
+  presses on *Schedule*, like **HEAT**).
+- *Last App Command* decodes the app's `R…` brew session start (session ID,
+  volumes, boil additions, mash steps, strike temperature); see
+  [docs/api.md](docs/api.md#session-start-r-observed).
+- New G40 sensors from the event's session section: *Brew Session ID*,
+  *Stage* (`prepare`, other stages as their raw letter), *Stage Step* and
+  *Interaction Code* (diagnostic). The G40 card shows *Prepare* with the
+  strike water target while the G40 is in that stage.
+- The G40 card shows the active session (name, recipe and `#ID`) at the top
+  while the G40 reports one (`sId` not 0).
 
 ### 0.1.10
 

@@ -402,7 +402,7 @@ The integration uses `esp_chip_id` for the read-only MQTT subscription
 ### G40 MQTT messages _(observed)_
 
 A G40 publishes on `devices/<esp_chip_id>/events` (about every 4–5 minutes in
-the first capture) with four sections. Meanings marked ✓ were matched against
+the first capture, and within seconds after a command such as `VD…`) with four sections. Meanings marked ✓ were matched against
 the Grainfather app or are arithmetically consistent; the rest are guesses.
 
 | Field | Meaning | |
@@ -415,20 +415,32 @@ the Grainfather app or are arithmetically consistent; the rest are guesses.
 | `data.cM` | Control mode, `1` temperature, `2` power (matches `L1`/`L2`) | ✓ |
 | `data.hO` | Heating power in temperature mode | ✓ (app user) |
 | `data.cP` | Power setting in power mode, % (set with `O<percent>`) | ✓ (app user) |
-| `data.tS` | Timer active, `1` after `VT65`, `0` while the app shows `--` | ✓ |
-| `data.tST`, `data.tET` | Timer start / end, epoch seconds; only present while a timer runs. `tET − tST` = 3899 s for a 65-minute timer | ✓ |
+| `data.tS` | Timer type: `0` off, `1` timer (after `VT65`), `2` delayed heat (after `VD…`) | ✓ |
+| `data.tST`, `data.tET` | Only present while a timer runs. Timer: start / end, epoch seconds; `tET − tST` = 3899 s for a 65-minute timer. Delayed heat: `tST` is the scheduled heat start, `tET` the time it was set (so `tST > tET`) | ✓ |
 | `data.tN` | Controller clock, epoch milliseconds (matches event time) | ✓ |
 | `data.aB`, `pD`, `fM` | Unknown | |
-| `session.*` | `sId` session ID, `sS` stage (`--` idle), `iId`, `dS`, `bPM` | guesses |
+| `session.sId` | Brew session ID the G40 runs (same as in `R…`), `0` idle | ✓ |
+| `session.sS` | Stage and step: `<letter><index>`, same letters as the `X…` skip command. `A0` = prepare (heating strike water, `tT` = strike water temperature) right after the session start; `--` idle | ✓ for `A` |
+| `session.iId` | `A2` while preparing, `--` idle. Probably the current screen/prompt (interaction) | guess |
+| `session.bPM` | `0` idle, `1` with an active session | likely |
+| `session.dS` | `0` in all captures | |
 | `settings.u` | Units, `1` = Celsius | likely |
 | `settings.bT` | Boil temperature (`100`) | likely |
-| `settings.bS`, `oST`, `mTA`, `mBA`, `mDA`, `sA` | Boil/strike/alert flags | guesses |
+| `settings.mTA`, `mBA`, `mDA` | Alerts enabled: manual timer finished, boil temperature reached, delayed heat triggered | likely |
+| `settings.sA` | Session alerts enabled | ✓ (app user) |
+| `settings.bS`, `oST` | Buzzer, temperature offset (calibration) | guesses |
 | `metaData.v` | Firmware version | ✓ |
 | `metaData.r` | Wi-Fi signal, dBm | ✓ |
 | `metaData.s`, `ip`, `ma` | Wi-Fi SSID, IP and MAC address | ✓ |
 | `metaData.cV` | Controller type, equals `controller_type_id` `15` | ✓ |
 | `metaData.sT` | Counts down about 0.86 per second; possibly a subscription timer | |
 | `metaData.o`, `oS` | Probably OTA available / status | |
+
+The alert flags only say which alerts are enabled. The alerts themselves
+(for example *Manual Timer Finished*) are not published over MQTT: when a
+timer ended, the app showed its message without any new message on
+`devices/<esp_chip_id>/#`. The app most likely raises them itself from the
+event data (`tET` for the timer end, `t` against `tT` for temperatures).
 
 Commands seen on `devices/<esp_chip_id>/command` from the app are plain text,
 not JSON:
@@ -441,15 +453,61 @@ not JSON:
 | `H1` / `H0` | Heating on / off |
 | `P1` / `P0` | Pump on / off |
 | `VT65` | Start or edit the timer, 65 minutes |
+| `VD1796204442` | Delayed heat: start heating at this time (epoch seconds). *SET* (`D`) on the controller cancels it |
 | `Wpause` / `Wplay` / `Wstop` | Pause / resume / cancel the timer |
 | `D` | Confirm (*SET* on the controller screen) |
 | `K` | Cancel the current brew session |
 | `XA` | Skip to the *prepare* stage |
 | `XB1`, `XC0` | Skip to a step: `X<stage letter><step index>`. `B1` was sent for "skip to step"; the stage letters `B` and `C` are not identified yet |
+| `R…` | Start a brew session (see below) |
+
+#### Session start (`R…`) _(observed)_
+
+When a brew session starts, the app sends the whole brew plan in one
+comma-separated command (with a trailing comma), for example:
+
+```text
+R1448364,60,2,20.7,30.3,0,0,0,LIPA - 40L,0,3,60,10,5,67,78,60,5,1,71.91,0,0,0,75,100.0,0,1,100,
+```
+
+Matched against brew session `1448364` from `/api/2/brew-sessions` (recipe
+`1011583` *LIPA - 40L*, mash profile *IPA/APA with mash out*):
+
+| # | Value | Meaning | Source | |
+|---|---|---|---|---|
+| 1 | `1448364` | Brew session ID (not the recipe ID) | `id` | ✓ |
+| 2 | `60` | Boil time, minutes | `boil_time` | ✓ |
+| 3 | `2` | Number of mash steps | recipe `mash_steps` | likely |
+| 4 | `20.7` | Mash (strike) water, L | `strike_water_volume` | ✓ |
+| 5 | `30.3` | Sparge water, L | `sparge_water_volume` | ✓ |
+| 6–8 | `0,0,0` | Flags, e.g. water additions / sparge / sparge heater reminder in the older Bluetooth protocol | (`no_sparge` false?) | guesses |
+| 9 | `LIPA - 40L` | Recipe name (may contain commas) | recipe `name` | ✓ |
+| 10 | `0` | Hop stand, minutes | recipe hops | guess |
+| 11 | `3` | Number of boil additions | recipe hops | likely |
+| 12… | `60,10,5` | Boil addition times, minutes before end of boil | recipe hops `time` | likely |
+| next *n* | `67,78` | Mash step temperatures, °C | recipe `mash_steps[].temperature` | likely |
+| next *n* | `60,5` | Mash step times, minutes | recipe `mash_steps[].time` | likely |
+| +1 | `1` | Unknown | | |
+| +2 | `71.91` | Strike water temperature (2 decimals; older sessions have `71.914…`) | `strike_water_temp` | ✓ |
+| +3–5 | `0,0,0` | Unknown; possibly delayed heating (`delayed_heating_starts_at` was `null`) | | guesses |
+| +6 | `75` | Sparge water temperature, °C | | guess |
+| +7 | `100.0` | Boil temperature, °C (equals `settings.bT`) | | likely |
+| +8, +9 | `0`, `1` | Unknown | | |
+| +10 | `100` | Boil power, % | | guess |
+
+The temperatures are listed first and then the times, unlike the older
+Bluetooth protocol, which sent one `temperature,time` pair per step. The
+earlier capture `R1448261,…` was identical apart from the session ID.
+*Last App Command* decodes it as `start_session` with these fields under
+`session`; the integration never sends `R…` itself.
+
+To settle the guesses, start sessions that differ in one setting each (a
+hop stand, *no sparge*, a delayed heat start, another sparge temperature or
+boil power) and compare the commands.
 
 The integration decodes these (*Last App Command* sensor). With the G40's
 *Remote Control* switch on, the `grainfather.g40_command` service and the G40
-card can send `T`, `P`, `H`, `L`, `O`, `VT`, `W…` and `D`. The recipe command
+card can send `T`, `P`, `H`, `L`, `O`, `VT`, `VD`, `W…` and `D`. The recipe command
 (`R…`), stage skips (`X…`) and session cancel (`K`) are never sent.
 
 ### `GET /system-equipment-profiles`

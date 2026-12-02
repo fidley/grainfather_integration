@@ -247,11 +247,14 @@ g40_command:
             - timer_pause
             - timer_resume
             - timer_cancel
+            - set_delayed_heat
             - confirm
     value:
       name: Value
       description: >-
         Target temperature in °C (0–105) for set_target_temperature, power in %
-        (0–100) for set_power, minutes (1–999) for set_timer, or "temperature" /
-        "power" for set_control_mode.
+        (0–100) for set_power, minutes (1–999) for set_timer, "temperature" /
+        "power" for set_control_mode, or the heat start for set_delayed_heat
+        (epoch seconds, an ISO datetime or "HH:MM" for the next occurrence,
+        within 24 hours). confirm (SET) cancels a delayed heat.
       example: 66.5

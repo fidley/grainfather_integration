@@ -69,6 +69,8 @@ class GrainfatherG40Card extends LitElement {
     _config: { state: true },
     _heatArmed: { state: true },
     _timerMinutes: { state: true },
+    _delayTime: { state: true },
+    _delayArmed: { state: true },
     _error: { state: true },
     _now: { state: true },
   };
@@ -77,6 +79,11 @@ class GrainfatherG40Card extends LitElement {
     super();
     this._heatArmed = false;
     this._timerMinutes = 60;
+    // Default to the next full hour.
+    const nextHour = new Date(Date.now() + 3600000);
+    this._delayTime = `${String(nextHour.getHours()).padStart(2, '0')}:00`;
+    this._delayArmed = false;
+    this._delayArmTimer = null;
     this._error = null;
     this._now = Date.now();
     this._clockTimer = null;
@@ -124,6 +131,7 @@ class GrainfatherG40Card extends LitElement {
     super.disconnectedCallback();
     clearInterval(this._clockTimer);
     clearTimeout(this._armTimer);
+    clearTimeout(this._delayArmTimer);
     this._clockTimer = null;
   }
 
@@ -230,6 +238,21 @@ class GrainfatherG40Card extends LitElement {
       && ids.includes(String(state.attributes.brew_session_id))) || null;
   }
 
+  // Session the G40 runs right now ("sId" not 0). The name comes from the
+  // brew session entity, or else from the app's "R…" start command.
+  _activeSession(controllerSession, lastCommand) {
+    const id = String(controllerSession.sId ?? '').trim();
+    if (!id || id === '0' || id === '--') return null;
+    const attrs = this._session({ sId: id })?.attributes || {};
+    const started = lastCommand?.attributes?.session;
+    const fromCommand = started && String(started.brew_session_id) === id ? started : {};
+    return {
+      id,
+      name: attrs.session_name || null,
+      recipe: attrs.recipe_name || fromCommand.recipe_name || null,
+    };
+  }
+
   _sessionDetails(session) {
     const registry = this.hass.entities || {};
     const deviceId = registry[session.entity_id]?.device_id;
@@ -306,11 +329,18 @@ class GrainfatherG40Card extends LitElement {
     const eventAt = attrs.last_event_at ? Date.parse(attrs.last_event_at) : null;
     const ageSeconds = eventAt ? (this._now - eventAt) / 1000 : null;
 
+    const timerKind = _num(data.tS);
     const timerEnd = _num(data.tET);
-    const timerRunning = _num(data.tS) === 1 && timerEnd;
-    const remaining = timerRunning ? timerEnd - this._now / 1000 : null;
+    const timerRunning = timerKind === 1 && timerEnd;
+    // Delayed heat ("tS" 2): "tST" is when heating starts.
+    const delayedStart = timerKind === 2 ? _num(data.tST) : null;
+    const nowSeconds = this._now / 1000;
+    const remaining = timerRunning ? timerEnd - nowSeconds
+      : delayedStart ? delayedStart - nowSeconds : null;
     const heatPercent = this._mode === 'power' ? _num(data.cP) : _num(data.hO);
-    const stage = session.sS && session.sS !== '--' ? String(session.sS) : null;
+    const stageCode = session.sS && session.sS !== '--' ? String(session.sS) : null;
+    const stage = stageCode && /^A\d+$/.test(stageCode) ? _t(this.hass, 'stage_prepare') : stageCode;
+    const activeSession = this._activeSession(session, entities.g40_last_command);
 
     const shownTarget = this._mode === 'power'
       ? `${pendingState.power ?? this._power ?? '--'}`
@@ -326,6 +356,15 @@ class GrainfatherG40Card extends LitElement {
               : connected
                 ? html`<span class="chip ok">${_t(this.hass, 'wifi_connected', { ssid: meta.s || '—' })}</span>`
                 : html`<span class="chip">${_t(this.hass, mqttOn ? 'mqtt_connecting' : 'mqtt_off')}</span>`}
+          </div>` : nothing}
+
+        ${activeSession ? html`
+          <div class="active-session">
+            <ha-icon icon="mdi:kettle-steam"></ha-icon>
+            <span class="session-name">${activeSession.name || _t(this.hass, 'brew_session')}</span>
+            ${activeSession.recipe && activeSession.recipe !== activeSession.name
+              ? html`<span class="muted">${activeSession.recipe}</span>` : nothing}
+            <span class="muted session-id">#${activeSession.id}</span>
           </div>` : nothing}
 
         ${!mqttOn && mqttSwitch ? html`
@@ -356,7 +395,7 @@ class GrainfatherG40Card extends LitElement {
               </div>
               <div class="timer">
                 <span class="mid">${remaining !== null ? _clock(remaining) : '- -'}</span>
-                <div class="label">${_t(this.hass, 'timer')}</div>
+                <div class="label">${_t(this.hass, delayedStart ? 'delayed_heat' : 'timer')}</div>
               </div>
             </div>
           </div>
@@ -385,7 +424,7 @@ class GrainfatherG40Card extends LitElement {
           </button>` : nothing}
 
         ${this._config.show_controls
-          ? this._renderControls(controlSwitch, controlOn, canControl, timerRunning)
+          ? this._renderControls(controlSwitch, controlOn, canControl, timerRunning, delayedStart)
           : nothing}
         ${this._error ? html`<div class="hint error">${this._error}</div>` : nothing}
         ${this._config.show_session ? this._renderSession(session, unit, settings) : nothing}
@@ -396,7 +435,7 @@ class GrainfatherG40Card extends LitElement {
     `;
   }
 
-  _renderControls(controlSwitch, controlOn, canControl, timerRunning) {
+  _renderControls(controlSwitch, controlOn, canControl, timerRunning, delayedStart) {
     if (!controlSwitch) return nothing;
     if (!controlOn) {
       return html`
@@ -430,17 +469,65 @@ class GrainfatherG40Card extends LitElement {
                 aria-label=${_t(this.hass, 'timer_minutes')}
                 @change=${(ev) => { this._timerMinutes = Number(ev.target.value); }} />
               <span>min</span>
-              <button ?disabled=${!canControl} @click=${() => this._call('set_timer', this._timerMinutes)}>${_t(this.hass, 'timer_start')}</button>
+              <button ?disabled=${!canControl || delayedStart} @click=${() => this._call('set_timer', this._timerMinutes)}>${_t(this.hass, 'timer_start')}</button>
             `}
           </div>
         </div>
+        <div class="row">
+          <span>${_t(this.hass, 'delayed_heat')}</span>
+          <div class="timer-controls">
+            ${delayedStart ? html`
+              <span>${_t(this.hass, 'delayed_heat_at', { time: this._clockTime(delayedStart * 1000) })}</span>
+              <button ?disabled=${!canControl} @click=${() => this._call('confirm')}>${_t(this.hass, 'delayed_heat_cancel')}</button>
+            ` : html`
+              <input type="time" .value=${this._delayTime}
+                aria-label=${_t(this.hass, 'delayed_heat_time')}
+                @change=${(ev) => { this._delayTime = ev.target.value; this._delayArmed = false; }} />
+              <button class=${this._delayArmed ? 'armed' : ''} ?disabled=${!canControl || timerRunning || !this._delayTime}
+                @click=${() => this._pressDelayedHeat()}>${_t(this.hass, 'delayed_heat_set')}</button>
+            `}
+          </div>
+        </div>
+        ${this._delayArmed && !delayedStart ? html`<div class="hint warn">${_t(this.hass, 'delayed_heat_confirm', {
+          time: this._clockTime(this._delayStartMs()),
+        })}</div>` : nothing}
         <button class="link" @click=${() => this._toggle(controlSwitch.entity_id, false)}>${_t(this.hass, 'disable_control')}</button>
       </div>`;
   }
 
-  // The G40 stage format is not known yet, so estimate the current step from
-  // the controller target: at boil temperature it is the boil, otherwise the
-  // first mash step with the same temperature.
+  _clockTime(ms) {
+    return new Date(ms).toLocaleTimeString(this.hass.locale?.language, { hour: '2-digit', minute: '2-digit' });
+  }
+
+  // Next occurrence of the picked HH:MM in the browser's local time.
+  _delayStartMs() {
+    const [hours, minutes] = (this._delayTime || '').split(':').map(Number);
+    if (!Number.isFinite(hours) || !Number.isFinite(minutes)) return null;
+    const start = new Date(this._now);
+    start.setHours(hours, minutes, 0, 0);
+    if (start.getTime() <= this._now) start.setDate(start.getDate() + 1);
+    return start.getTime();
+  }
+
+  // Scheduling heating needs a second press, like the HEAT button.
+  _pressDelayedHeat() {
+    const startMs = this._delayStartMs();
+    if (startMs === null) return;
+    if (!this._delayArmed) {
+      this._delayArmed = true;
+      clearTimeout(this._delayArmTimer);
+      this._delayArmTimer = setTimeout(() => { this._delayArmed = false; }, HEAT_ARM_MS);
+      return;
+    }
+    this._delayArmed = false;
+    clearTimeout(this._delayArmTimer);
+    this._call('set_delayed_heat', Math.floor(startMs / 1000));
+  }
+
+  // The G40 reports only the prepare stage reliably so far ("sS" A…); for the
+  // rest, estimate the current step from the controller target: at boil
+  // temperature it is the boil, otherwise the first mash step with the same
+  // temperature.
   _currentStep(steps, boilMinutes, settings) {
     const target = this._target;
     if (target === null || target === undefined) return null;
@@ -469,7 +556,10 @@ class GrainfatherG40Card extends LitElement {
         <div class="hint">${_t(this.hass, 'no_session')}</div></div>`;
     }
     const { steps, boilMinutes } = this._sessionDetails(session);
-    const current = this._currentStep(steps, boilMinutes, settings);
+    // "sS" stage "A" (prepare: heating strike water) is reported by the G40
+    // itself; other stages are still estimated from the target.
+    const preparing = /^A\d+$/.test(String(controllerSession.sS ?? ''));
+    const current = preparing ? null : this._currentStep(steps, boilMinutes, settings);
     const stateOf = (index) => {
       if (current === null) return '';
       if (current === 'boil' || index < current) return 'done';
@@ -480,6 +570,12 @@ class GrainfatherG40Card extends LitElement {
       <div class="section">
         <div class="heading">${_t(this.hass, 'brew_session')}</div>
         <div class="item strong">${attrs.session_name || attrs.recipe_name} <span class="muted">#${attrs.brew_session_id}</span></div>
+        ${preparing ? this._stepRow(
+          '0',
+          _t(this.hass, 'stage_prepare'),
+          _t(this.hass, 'prepare_detail', { temp: `${_fmt(this._target)} ${unit}` }),
+          'current',
+        ) : nothing}
         ${steps.map((step, index) => this._stepRow(
           `1.${index + 1}`,
           step.name || '—',
@@ -522,7 +618,7 @@ class GrainfatherG40Card extends LitElement {
       ['alert_manual_timer', settings.mTA],
       ['alert_delayed_heat', settings.mDA],
       ['alert_boil', settings.mBA],
-      ['alert_sparge', settings.sA],
+      ['alert_session', settings.sA],
     ];
     return html`
       <div class="section">
@@ -563,6 +659,10 @@ class GrainfatherG40Card extends LitElement {
     .chip { border-radius: 999px; padding: 4px 10px; font-size: 0.8em; background: var(--secondary-background-color); }
     .chip.ok { color: #8fd18f; background: rgba(76, 175, 80, 0.2); }
     .chip.offline { color: #ff8a80; background: rgba(219, 68, 55, 0.2); }
+    .active-session { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 12px; border-radius: 10px; background: rgba(255, 112, 67, 0.15); }
+    .active-session ha-icon { color: #ff7043; --mdc-icon-size: 20px; }
+    .session-name { font-weight: 600; }
+    .session-id { margin-left: auto; }
     .controller { background: #45474b; border-radius: 18px; padding: 12px; }
     .screen { background: #050608; border-radius: 8px; padding: 10px 14px; color: #fff; }
     .top { display: flex; justify-content: space-between; border-bottom: 1px solid #333; padding-bottom: 6px; }
@@ -603,6 +703,7 @@ class GrainfatherG40Card extends LitElement {
     .segmented button.active { background: #36a3ff; }
     .timer-controls { display: flex; align-items: center; gap: 6px; }
     .timer-controls button { padding: 6px 10px; border-radius: 8px; }
+    .timer-controls button.armed { box-shadow: inset 0 0 0 2px #ffb020; }
     .timer-controls input { width: 64px; padding: 4px; border-radius: 6px; border: 1px solid var(--divider-color); background: transparent; color: inherit; }
     .heading { font-size: 0.8em; letter-spacing: 0.15em; color: var(--secondary-text-color); padding-top: 6px; }
     .item { display: flex; justify-content: space-between; gap: 8px; background: var(--secondary-background-color); border-radius: 10px; padding: 10px 12px; }

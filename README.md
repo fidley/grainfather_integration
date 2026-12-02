@@ -258,6 +258,12 @@ client (such as the app) sent, decoded in its attributes, for example
 from live captures and is not official; see [docs/api.md](docs/api.md#g40-mqtt-messages-observed).
 The controller may only publish while the Grainfather app is open.
 
+*Controller Online* (diagnostic) turns off when the G40 publishes `false` on
+its `status` topic, or when no event arrives for 10 minutes (events carry the
+controller clock `tN`, so an old retained event does not count). While the
+controller is offline, the decoded G40 entities are unavailable instead of
+keeping the last values, and `grainfather.g40_command` is refused.
+
 #### Controlling the G40
 
 A G40 also gets a **Remote Control** switch, **off by default**. While it and
@@ -302,8 +308,10 @@ and target temperature, timer countdown, heat bar, and the **PUMP**, **▲**,
 Below it shows the brew session with its mash steps and boil, but only when
 the G40 itself reports that session (the `sId` in its events matches the brew
 session ID); otherwise it shows that no session is linked. Then come the
-device settings, alerts and Wi-Fi details. The card can turn on *Live MQTT* and
-*Remote Control* for you; the buttons stay disabled until both are on.
+device settings, alerts and Wi-Fi details. The card can turn *Live MQTT* on and
+off and enable *Remote Control* for you; the buttons stay disabled until both are on.
+When the G40 is offline (see *Controller Online*), the card shows
+*G40 offline* with the time it was last seen and hides the last values.
 Heating needs a second press on **HEAT** to turn on, and rapid ▲/▼ presses are
 sent as one command.
 
@@ -713,6 +721,11 @@ brew session and device settings.
   graphs) only when the device's *Active Charge* sensor has a value. Devices
   with no fermenting batch show "No active session". *Active Charge* now also
   covers controllers that are linked only through the session's device list.
+- G40 offline handling: a new *Controller Online* binary sensor; decoded G40
+  entities turn unavailable and the G40 card shows *G40 offline* instead of
+  the last values when the controller reports `status` false or sends no
+  event for 10 minutes. Commands are refused while it is offline. The G40
+  card can now also turn *Live MQTT* off.
 
 ### 0.1.10
 

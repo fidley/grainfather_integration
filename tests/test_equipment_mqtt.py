@@ -10,6 +10,7 @@ import pytest
 from custom_components.grainfather.equipment_mqtt import (
     MAX_PAYLOAD_CHARS,
     MAX_TOPICS,
+    OFFLINE_AFTER_SECONDS,
     GrainfatherRawMqttSubscriber,
     decode_payload,
 )
@@ -99,3 +100,45 @@ async def test_send_command_publishes_only_built_commands() -> None:
     assert writer.written == [b"\x30" + bytes([len(body)]) + body]
     assert subscriber.state.sent_command == "T66.50"
     assert subscriber.state.sent_command_count == 1
+
+
+def _event(at: datetime) -> bytes:
+    return json.dumps({"data": {"t": 20.0, "tN": int(at.timestamp() * 1000)}}).encode()
+
+
+def test_controller_offline_by_status_or_silence() -> None:
+    now = datetime.now(UTC)
+    subscriber = _subscriber()
+    state = subscriber.state
+    state.subscribed = True
+    state.subscribed_at = now
+    assert state.online(now) is None  # Waiting for the first event.
+
+    # A retained event from before the controller was switched off is stale.
+    old = now - timedelta(seconds=OFFLINE_AFTER_SECONDS + 60)
+    subscriber.record(f"devices/{CHIP}/events", _event(old), received_at=now)
+    assert state.last_event is not None
+    assert state.online(now) is False
+
+    subscriber.record(f"devices/{CHIP}/events", _event(now), received_at=now)
+    assert state.online(now) is True
+    later = now + timedelta(seconds=OFFLINE_AFTER_SECONDS + 1)
+    assert state.online(later) is False
+
+    subscriber.record(f"devices/{CHIP}/status", b"false", received_at=now)
+    assert state.online(now) is False
+    newer = now + timedelta(seconds=5)
+    subscriber.record(f"devices/{CHIP}/events", _event(newer), received_at=newer)
+    assert state.online(newer) is True
+
+
+async def test_send_command_refused_while_offline() -> None:
+    subscriber = _subscriber()
+    writer = _Writer()
+    subscriber._writer = writer
+    subscriber.state.subscribed = True
+    subscriber.record(f"devices/{CHIP}/status", b"false")
+
+    with pytest.raises(ConnectionError, match="offline"):
+        await subscriber.async_send_command("pump_on")
+    assert writer.written == []

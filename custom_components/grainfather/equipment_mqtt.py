@@ -43,6 +43,37 @@ _RECONNECT_DELAY_SECONDS = 30
 # Keep HA state attributes well below the recorder's 16 KiB limit.
 MAX_PAYLOAD_CHARS = 1500
 MAX_TOPICS = 8
+# A G40 publishes an event about every 4–5 minutes; after this long without
+# one (or a "status" false message) the controller counts as offline.
+OFFLINE_AFTER_SECONDS = 600
+
+
+def parse_online(value: Any) -> bool | None:
+    """Read the broker "status" payload (true/false, 1/0, online/offline)."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    text = str(value).strip().strip('"').lower()
+    if text in ("true", "1", "online", "connected"):
+        return True
+    if text in ("false", "0", "offline", "disconnected"):
+        return False
+    return None
+
+
+def _event_time(event: dict[str, Any], received_at: datetime) -> datetime:
+    """When the controller produced the event ("tN" clock), never later than receipt.
+
+    Retained messages are delivered on subscribe with an old "tN", so they do
+    not make a switched-off controller look online.
+    """
+    data = event.get("data")
+    try:
+        produced = datetime.fromtimestamp(float(data["tN"]) / 1000, UTC)
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        return received_at
+    return min(produced, received_at)
 
 
 @dataclass(slots=True)
@@ -66,6 +97,26 @@ class GrainfatherRawMqttState:
     sent_command: str | None = None
     sent_command_at: datetime | None = None
     sent_command_count: int = 0
+    subscribed_at: datetime | None = None
+    # Last controller "status" payload and when it arrived.
+    device_online: bool | None = None
+    device_online_at: datetime | None = None
+    # Latest sign of life: an event's production time or a "status" true.
+    last_seen_at: datetime | None = None
+
+    def online(self, now: datetime | None = None) -> bool | None:
+        """Whether the controller itself is reachable; None while unknown."""
+        if not self.subscribed:
+            return None
+        if self.device_online is False:
+            return False
+        reference = self.last_seen_at or self.subscribed_at
+        if reference is None:
+            return None
+        age = ((now or datetime.now(UTC)) - reference).total_seconds()
+        if age <= OFFLINE_AFTER_SECONDS:
+            return True if self.last_seen_at else None
+        return False
 
     @property
     def status(self) -> str:
@@ -113,6 +164,7 @@ class GrainfatherRawMqttSubscriber:
         self._task: asyncio.Task[None] | None = None
         self._writer: asyncio.StreamWriter | None = None
         self._write_lock = asyncio.Lock()
+        self._offline_check: asyncio.TimerHandle | None = None
         self.state = GrainfatherRawMqttState(chip_id=self._chip_id)
 
     @property
@@ -131,12 +183,37 @@ class GrainfatherRawMqttSubscriber:
 
     async def async_stop(self) -> None:
         task, self._task = self._task, None
+        self._cancel_offline_check()
         if task is not None:
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
         self.state.connected = False
         self.state.subscribed = False
+
+    def _cancel_offline_check(self) -> None:
+        if self._offline_check is not None:
+            self._offline_check.cancel()
+            self._offline_check = None
+
+    def _schedule_offline_check(self) -> None:
+        """Refresh entities when the controller would turn offline by silence."""
+        self._cancel_offline_check()
+        state = self.state
+        reference = state.last_seen_at or state.subscribed_at
+        if (
+            not self.running
+            or not state.subscribed
+            or reference is None
+            or state.device_online is False
+        ):
+            return
+        age = (datetime.now(UTC) - reference).total_seconds()
+        delay = OFFLINE_AFTER_SECONDS - age + 1
+        if delay > 0:
+            self._offline_check = asyncio.get_running_loop().call_later(
+                delay, self._on_update
+            )
 
     async def _run(self) -> None:
         while True:
@@ -151,6 +228,7 @@ class GrainfatherRawMqttSubscriber:
                 finally:
                     self.state.connected = False
                     self.state.subscribed = False
+                    self._cancel_offline_check()
                     self._on_update()
             await asyncio.sleep(_RECONNECT_DELAY_SECONDS)
 
@@ -193,8 +271,10 @@ class GrainfatherRawMqttSubscriber:
             if 0x80 in codes:
                 raise ConnectionError(f"MQTT subscription rejected: {codes}")
             self.state.subscribed = True
+            self.state.subscribed_at = datetime.now(UTC)
             self.state.last_error = None
             self._writer = writer
+            self._schedule_offline_check()
             self._on_update()
             _LOGGER.info("Grainfather raw MQTT subscribed to %s", self._topic)
 
@@ -225,6 +305,8 @@ class GrainfatherRawMqttSubscriber:
         writer = self._writer
         if writer is None or not self.state.subscribed:
             raise ConnectionError("G40 MQTT is not connected")
+        if self.state.online() is False:
+            raise ConnectionError("G40 is offline")
         topic = f"{device_topic(self._chip_id)}command"
         body = _encode_utf8(topic) + command.encode("utf-8")
         async with self._write_lock:
@@ -268,6 +350,23 @@ class GrainfatherRawMqttSubscriber:
                 if isinstance(event, dict):
                     state.last_event = event
                     state.last_event_at = now
+                    produced = _event_time(event, now)
+                    if state.last_seen_at is None or produced > state.last_seen_at:
+                        state.last_seen_at = produced
+                    # A fresh event after "status" false means it is back.
+                    if (
+                        state.device_online is False
+                        and state.device_online_at is not None
+                        and produced > state.device_online_at
+                    ):
+                        state.device_online = True
+        elif suffix == "status":
+            online = parse_online(value)
+            if online is not None:
+                state.device_online = online
+                state.device_online_at = now
+                if online:
+                    state.last_seen_at = now
         elif suffix == "command":
             state.last_command = payload.decode("utf-8", errors="replace").strip()
             state.last_command_at = now
@@ -276,4 +375,5 @@ class GrainfatherRawMqttSubscriber:
         state.message_count += 1
         if self._on_message is not None:
             self._on_message(suffix, value)
+        self._schedule_offline_check()
         self._on_update()

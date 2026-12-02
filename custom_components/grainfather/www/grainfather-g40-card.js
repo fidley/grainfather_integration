@@ -264,7 +264,17 @@ class GrainfatherG40Card extends LitElement {
     const controlSwitch = entities.control;
     const mqttOn = mqttSwitch?.state === 'on';
     const controlOn = controlSwitch?.state === 'on';
-    const event = status.attributes.last_event || null;
+    const connected = status.state === 'subscribed';
+    // The backend marks the controller offline ("status" false or no event
+    // for offline_after_seconds); re-check here so the card does not wait
+    // for the next state write.
+    const attrs = status.attributes;
+    const lastSeen = attrs.controller_last_seen_at ? Date.parse(attrs.controller_last_seen_at) : null;
+    const offlineAfter = _num(attrs.offline_after_seconds) ?? 600;
+    const offline = connected && (attrs.controller_online === false
+      || (lastSeen !== null && (this._now - lastSeen) / 1000 > offlineAfter));
+    // Never show the last known values of an offline controller.
+    const event = offline ? null : (attrs.last_event || null);
     const data = _section(event, 'data');
     const settings = _section(event, 'settings');
     const meta = _section(event, 'metaData');
@@ -292,9 +302,8 @@ class GrainfatherG40Card extends LitElement {
       pendingState.power = null;
     }
 
-    const connected = status.state === 'subscribed';
     const canControl = connected && controlOn && event !== null;
-    const eventAt = status.attributes.last_event_at ? Date.parse(status.attributes.last_event_at) : null;
+    const eventAt = attrs.last_event_at ? Date.parse(attrs.last_event_at) : null;
     const ageSeconds = eventAt ? (this._now - eventAt) / 1000 : null;
 
     const timerEnd = _num(data.tET);
@@ -312,9 +321,11 @@ class GrainfatherG40Card extends LitElement {
         ${this._config.show_header ? html`
           <div class="header">
             <div class="title">${profile.attributes.name || profile.state}</div>
-            ${connected
-              ? html`<span class="chip ok">${_t(this.hass, 'wifi_connected', { ssid: meta.s || '—' })}</span>`
-              : html`<span class="chip">${_t(this.hass, mqttOn ? 'mqtt_connecting' : 'mqtt_off')}</span>`}
+            ${offline
+              ? html`<span class="chip offline">${_t(this.hass, 'offline')}</span>`
+              : connected
+                ? html`<span class="chip ok">${_t(this.hass, 'wifi_connected', { ssid: meta.s || '—' })}</span>`
+                : html`<span class="chip">${_t(this.hass, mqttOn ? 'mqtt_connecting' : 'mqtt_off')}</span>`}
           </div>` : nothing}
 
         ${!mqttOn && mqttSwitch ? html`
@@ -358,11 +369,20 @@ class GrainfatherG40Card extends LitElement {
             <button class="round heat ${this._heating ? 'on' : ''} ${this._heatArmed ? 'armed' : ''}"
               ?disabled=${!canControl} @click=${() => this._pressHeat()}>${_t(this.hass, 'heat')}</button>
           </div>
-          ${this._heatArmed ? html`<div class="hint warn">${_t(this.hass, 'confirm_heat')}</div>` : nothing}
-          ${ageSeconds !== null
-            ? html`<div class="hint">${_t(this.hass, 'updated', { age: _age(ageSeconds) })}</div>`
-            : connected ? html`<div class="hint">${_t(this.hass, 'mqtt_waiting')}</div>` : nothing}
+          ${this._heatArmed && !offline ? html`<div class="hint warn">${_t(this.hass, 'confirm_heat')}</div>` : nothing}
+          ${offline
+            ? html`<div class="hint warn">${lastSeen !== null
+              ? _t(this.hass, 'offline_since', { age: _age((this._now - lastSeen) / 1000) })
+              : _t(this.hass, 'offline_never_seen')}</div>`
+            : ageSeconds !== null
+              ? html`<div class="hint">${_t(this.hass, 'updated', { age: _age(ageSeconds) })}</div>`
+              : connected ? html`<div class="hint">${_t(this.hass, 'mqtt_waiting')}</div>` : nothing}
         </div>
+
+        ${mqttOn && mqttSwitch ? html`
+          <button class="link" @click=${() => this._toggle(mqttSwitch.entity_id, false)}>
+            ${_t(this.hass, 'disable_mqtt')}
+          </button>` : nothing}
 
         ${this._config.show_controls
           ? this._renderControls(controlSwitch, controlOn, canControl, timerRunning)
@@ -542,6 +562,7 @@ class GrainfatherG40Card extends LitElement {
     .title { font-size: 1.3em; font-weight: 600; }
     .chip { border-radius: 999px; padding: 4px 10px; font-size: 0.8em; background: var(--secondary-background-color); }
     .chip.ok { color: #8fd18f; background: rgba(76, 175, 80, 0.2); }
+    .chip.offline { color: #ff8a80; background: rgba(219, 68, 55, 0.2); }
     .controller { background: #45474b; border-radius: 18px; padding: 12px; }
     .screen { background: #050608; border-radius: 8px; padding: 10px 14px; color: #fff; }
     .top { display: flex; justify-content: space-between; border-bottom: 1px solid #333; padding-bottom: 6px; }

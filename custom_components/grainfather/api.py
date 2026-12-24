@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -915,12 +916,26 @@ def brew_session_unique_fragment(session: GrainfatherBrewSession) -> str:
     return "_".join(parts) or "unknown"
 
 
+_GENERIC_SESSION_NAME = re.compile(r"^\s*batch\s*#?\s*\d+\s*$", re.IGNORECASE)
+
+
+def brew_session_title(session: GrainfatherBrewSession) -> str | None:
+    """Prefer a name the user chose, else the recipe name, over "Batch #N"."""
+    recipe_name = (session.recipe.name if session.recipe else None) or (
+        session.recipe_name
+    )
+    for candidate in (session.session_name, recipe_name):
+        if candidate and not _GENERIC_SESSION_NAME.match(candidate):
+            return candidate
+    return session.session_name or recipe_name
+
+
 def brew_session_display_name(session: GrainfatherBrewSession) -> str:
     batch_number = (
         str(session.batch_number) if session.batch_number is not None else "-"
     )
     batch_id = str(session.batch_id) if session.batch_id is not None else "-"
-    name = session.session_name or session.recipe_name or "-"
+    name = brew_session_title(session) or "-"
     return f"{batch_number} {batch_id} {name}"
 
 

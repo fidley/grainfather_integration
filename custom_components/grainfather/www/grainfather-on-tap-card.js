@@ -1,4 +1,4 @@
-import { densityUnitOptions, ensureTranslations, t, tEditor } from './grainfather-i18n.js';
+import { densityUnitOptions, ensureTranslations, statusLabel, t, tEditor } from './grainfather-i18n.js';
 
 class GrainfatherOnTapCard extends HTMLElement {
   constructor() {
@@ -7,6 +7,7 @@ class GrainfatherOnTapCard extends HTMLElement {
     this._config = {
       density_unit: 'default',
       font: 'chalkboard',
+      tap_to_set_status: false,
       max_items: 12,
       show_on_tap: true,
       show_coming_soon: true,
@@ -15,7 +16,11 @@ class GrainfatherOnTapCard extends HTMLElement {
       coming_soon_show_fermenting: true,
       coming_soon_show_conditioning: true,
     };
+    this._menu = null;
+    this._busy = false;
+    this._error = '';
     this.attachShadow({ mode: 'open' });
+    this.shadowRoot.addEventListener('click', (event) => this._onClick(event));
   }
 
   set hass(value) {
@@ -33,6 +38,7 @@ class GrainfatherOnTapCard extends HTMLElement {
       const merged = Object.assign({
         density_unit: 'default',
         font: 'chalkboard',
+        tap_to_set_status: false,
         max_items: 12,
         show_on_tap: true,
         show_coming_soon: true,
@@ -45,6 +51,7 @@ class GrainfatherOnTapCard extends HTMLElement {
       merged.show_on_tap = merged.show_on_tap !== false;
       merged.show_coming_soon = merged.show_coming_soon !== false;
       merged.show_notes = merged.show_notes === true;
+      merged.tap_to_set_status = merged.tap_to_set_status === true;
       merged.coming_soon_show_brewing = merged.coming_soon_show_brewing !== false;
       merged.coming_soon_show_fermenting = merged.coming_soon_show_fermenting !== false;
       merged.coming_soon_show_conditioning = merged.coming_soon_show_conditioning !== false;
@@ -76,6 +83,7 @@ class GrainfatherOnTapCard extends HTMLElement {
     return {
       density_unit: 'default',
       font: 'chalkboard',
+      tap_to_set_status: false,
       max_items: 12,
       show_on_tap: true,
       show_coming_soon: true,
@@ -90,6 +98,7 @@ class GrainfatherOnTapCard extends HTMLElement {
     ensureTranslations(_resolveHass());
     const fields = [
       'font',
+      'tap_to_set_status',
       'show_on_tap',
       'show_coming_soon',
       'show_notes',
@@ -120,6 +129,14 @@ class GrainfatherOnTapCard extends HTMLElement {
               mode: 'dropdown',
               options: _fontOptions(),
             },
+          },
+        },
+        {
+          name: 'tap_to_set_status',
+          required: false,
+          default: false,
+          selector: {
+            boolean: {},
           },
         },
         {
@@ -311,7 +328,10 @@ class GrainfatherOnTapCard extends HTMLElement {
           : _formatGravityFromSg(_safeState(originalGravityEntity), densityUnit, true);
         const notes = attrs.notes != null ? String(attrs.notes).trim() : '';
 
-        rows.push({ entityId, batchNumber, batchName, style, abv, originalGravity, notes });
+        const brewSessionId = attrs.brew_session_id != null ? attrs.brew_session_id : null;
+        const recipeId = attrs.recipe_id != null ? attrs.recipe_id : null;
+
+        rows.push({ entityId, batchNumber, batchName, style, abv, originalGravity, notes, brewSessionId, recipeId, status });
       }
 
       rows.sort((a, b) => {
@@ -337,6 +357,80 @@ class GrainfatherOnTapCard extends HTMLElement {
     } catch (error) {
       console.error('Error collecting rows:', error);
       return [];
+    }
+  }
+
+  _renderMenu(rows) {
+    if (!this._menu) return '';
+    const row = rows.find((r) => r.entityId === this._menu.entityId);
+    if (!row) return '';
+    const current = String(row.status || '').toLowerCase();
+    const buttons = _STATUS_CHOICES.map((status) => `
+      <button type="button" data-action="set-status" data-status="${status}"
+        ${status === current ? 'aria-current="true"' : ''} ${this._busy ? 'disabled' : ''}>
+        ${_escapeHtml(statusLabel(this._hass, status))}
+      </button>`).join('');
+    return `
+      <div class="backdrop" data-action="close-menu">
+        <div class="menu" role="dialog" aria-modal="true">
+          <h3 class="menu-title">${_escapeHtml(row.batchName)}</h3>
+          ${this._error ? `<p class="menu-error">${_escapeHtml(this._error)}</p>` : ''}
+          ${buttons}
+          <button type="button" class="cancel" data-action="close-menu">${_escapeHtml(this._t('status_cancel'))}</button>
+        </div>
+      </div>`;
+  }
+
+  _onClick(event) {
+    const target = event.target && event.target.closest ? event.target.closest('[data-action]') : null;
+    if (!target) return;
+    const action = target.dataset.action;
+    if (action === 'open-status') {
+      this._menu = { entityId: target.dataset.entity };
+      this._error = '';
+      this._render();
+    } else if (action === 'close-menu') {
+      // Backdrop clicks close; clicks inside the menu body must not.
+      if (target.classList.contains('backdrop') && event.target !== target) return;
+      this._menu = null;
+      this._error = '';
+      this._render();
+    } else if (action === 'set-status') {
+      this._setStatus(target.dataset.status);
+    }
+  }
+
+  async _setStatus(status) {
+    if (!this._menu || this._busy || !this._hass) return;
+    const rows = [
+      ...this._collectRowsByStatuses(['serving']),
+      ...this._collectRowsByStatuses(['brewing', 'fermenting', 'conditioning']),
+    ];
+    const row = rows.find((r) => r.entityId === this._menu.entityId);
+    if (!row || row.brewSessionId == null) {
+      this._error = this._t('status_failed');
+      this._render();
+      return;
+    }
+    if (String(row.status).toLowerCase() === status) {
+      this._menu = null;
+      this._render();
+      return;
+    }
+    const data = { brew_session_id: Number(row.brewSessionId), status };
+    if (row.recipeId != null) data.recipe_id = Number(row.recipeId);
+    this._busy = true;
+    this._error = '';
+    this._render();
+    try {
+      await this._hass.callService('grainfather', 'set_brew_session_status', data);
+      this._menu = null;
+    } catch (error) {
+      console.error('Grainfather On Tap Card status change failed:', error);
+      this._error = `${this._t('status_failed')}${error && error.message ? ` (${error.message})` : ''}`;
+    } finally {
+      this._busy = false;
+      this._render();
     }
   }
 
@@ -370,6 +464,8 @@ class GrainfatherOnTapCard extends HTMLElement {
         ? this._collectRowsByStatuses(comingSoonStatuses)
         : [];
 
+      const tappable = this._config && this._config.tap_to_set_status === true;
+
       const renderRows = (rows) => rows.length
         ? rows
             .map((row, index) => {
@@ -388,7 +484,9 @@ class GrainfatherOnTapCard extends HTMLElement {
                 <div class="entry">
                   <div class="line">
                     <span class="no chalk-white">${no}</span>
-                    <span class="style ${this._chalkClass(index)}">${styleLine}</span>
+                    ${tappable
+                      ? `<button type="button" class="style tappable ${this._chalkClass(index)}" data-action="open-status" data-entity="${_escapeHtml(row.entityId)}">${styleLine}</button>`
+                      : `<span class="style ${this._chalkClass(index)}">${styleLine}</span>`}
                     <span class="abv">${abv}</span>
                   </div>
                   ${showNotes && row.notes ? `<div class="notes ${this._chalkClass(index)}">"${_escapeHtml(row.notes)}"</div>` : ''}
@@ -429,6 +527,8 @@ class GrainfatherOnTapCard extends HTMLElement {
       if (!sectionsHtml) {
         sectionsHtml = `<div class="empty">${_escapeHtml(this._t('no_sections_enabled'))}</div>`;
       }
+
+      const menuHtml = tappable ? this._renderMenu([...onTapRows, ...commingSoonRows]) : '';
 
       const fontSetting = this._config && this._config.font;
       if (fontSetting !== 'system') _ensureKalamFont();
@@ -518,6 +618,74 @@ class GrainfatherOnTapCard extends HTMLElement {
             white-space: nowrap;
             text-shadow: 0 0 3px rgba(255, 255, 255, 0.18);
           }
+          button.tappable {
+            appearance: none;
+            background: none;
+            border: 0;
+            margin: 0;
+            padding: 0;
+            text-align: left;
+            cursor: pointer;
+            font: inherit;
+            font-family: var(--gf-font);
+            font-size: clamp(1rem, 1.8vw, 1.35rem);
+            -webkit-tap-highlight-color: transparent;
+          }
+          button.tappable:hover, button.tappable:focus-visible {
+            text-decoration: underline dotted;
+            text-underline-offset: 3px;
+            outline: none;
+          }
+          .backdrop {
+            position: absolute;
+            inset: 0;
+            z-index: 5;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: rgba(0, 0, 0, 0.6);
+            padding: 12px;
+          }
+          .menu {
+            width: min(320px, 100%);
+            border: 1px solid #6f6a57;
+            border-radius: 12px;
+            background: #1b1b1b;
+            padding: 12px;
+            font-family: var(--gf-font);
+            color: #f4efe3;
+          }
+          .menu-title {
+            margin: 0 0 8px;
+            font-size: 1.05rem;
+            color: #f8dc7f;
+            overflow-wrap: anywhere;
+          }
+          .menu-error {
+            margin: 0 0 8px;
+            color: #ff9999;
+            font-size: 0.85rem;
+          }
+          .menu button {
+            display: block;
+            width: 100%;
+            margin: 4px 0 0;
+            padding: 9px 10px;
+            text-align: left;
+            font-family: var(--gf-font);
+            font-size: 1rem;
+            color: #f4efe3;
+            background: rgba(255, 255, 255, 0.06);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            border-radius: 8px;
+            cursor: pointer;
+          }
+          .menu button[aria-current="true"] {
+            border-color: #f8dc7f;
+            color: #f8dc7f;
+          }
+          .menu button:disabled { opacity: 0.5; cursor: default; }
+          .menu button.cancel { background: transparent; text-align: center; }
           .abv {
             font-family: var(--gf-font);
             font-size: clamp(0.94rem, 1.7vw, 1.2rem);
@@ -571,6 +739,7 @@ class GrainfatherOnTapCard extends HTMLElement {
           <div class="board">
             ${sectionsHtml}
           </div>
+          ${menuHtml}
         </ha-card>
       `;
     } catch (error) {
@@ -579,6 +748,8 @@ class GrainfatherOnTapCard extends HTMLElement {
     }
   }
 }
+
+const _STATUS_CHOICES = ['planning', 'brewing', 'fermenting', 'conditioning', 'serving', 'completed'];
 
 function _fontOptions() {
   return [

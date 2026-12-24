@@ -571,6 +571,10 @@ blackboard. If a batch has more than one variant, the card shows only the first.
 - Shows only the batch number, style, ABV, and original gravity.
 - Supports `density_unit: default|sg|plato|brix`, as do both Brew Session cards.
   The On Tap card also accepts `density_unit: none` to show only the ABV, without the gravity value.
+- `font: chalkboard|kalam|system` (default `chalkboard`) sets the card font. `chalkboard` uses
+  Chalkduster when the device has it and otherwise the bundled Kalam font. `kalam` always uses
+  Kalam and `system` uses the Home Assistant font. Kalam is licensed under the SIL Open Font
+  License; see `custom_components/grainfather/www/fonts/OFL.txt`.
 - On narrow screens, ABV and gravity move to a second line so beer names stay visible.
 
 ```yaml

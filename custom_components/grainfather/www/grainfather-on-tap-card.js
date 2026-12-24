@@ -530,26 +530,16 @@ class GrainfatherOnTapCard extends HTMLElement {
             .line {
               gap: 6px;
               min-height: 0;
-              grid-template-columns: auto 1fr;
-              grid-template-areas:
-                'no style'
-                '. abv';
+              grid-template-columns: auto 1fr auto;
               align-items: start;
             }
-            .no {
-              grid-area: no;
-            }
             .style {
-              grid-area: style;
               white-space: normal;
               overflow: visible;
               text-overflow: unset;
               word-break: break-word;
             }
             .abv {
-              grid-area: abv;
-              white-space: normal;
-              justify-self: start;
               margin-top: 1px;
             }
           }

@@ -41,6 +41,7 @@
         "density_unit": "Dichteeinheit",
         "density_unit_helper": "Dichtewerte als Integrationsstandard, SG, Plato oder Brix anzeigen.",
         "density_default": "Integrationsstandard",
+        "density_none": "Nicht anzeigen",
         "entity_not_found": "Entität {entity} nicht gefunden.",
         "unknown": "Unbekannt",
         "status_planning": "Planung",

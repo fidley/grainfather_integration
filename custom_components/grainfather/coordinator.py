@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.event import async_call_later
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
@@ -152,6 +154,38 @@ class GrainfatherDataUpdateCoordinator(DataUpdateCoordinator[GrainfatherSnapshot
         """Record a user action: boost the poll cadence and refresh immediately."""
         self._boost_until = datetime.now(UTC) + timedelta(seconds=POLL_BOOST_SECONDS)
         self.hass.async_create_task(self.async_request_refresh())
+
+    def note_status_change(self, batch_id: int | str | None, status: int) -> None:
+        """Show a just-saved brew session status straight away.
+
+        Grainfather's list endpoint can still return the old status for a moment
+        after the PUT, so patch the cached snapshot now and re-poll a little later
+        instead of overwriting it with a stale immediate refresh.
+        """
+        snapshot = self.data
+        if snapshot is not None and batch_id is not None:
+            sessions = tuple(
+                replace(session, status=status)
+                if session.batch_id is not None
+                and str(session.batch_id) == str(batch_id)
+                else session
+                for session in snapshot.brew_sessions
+            )
+            patched = replace(snapshot, brew_sessions=sessions)
+            include_completed = self.entry.options.get(
+                CONF_INCLUDE_COMPLETED_SESSIONS,
+                DEFAULT_INCLUDE_COMPLETED_SESSIONS,
+            )
+            if not include_completed:
+                patched = _without_completed_sessions(patched)
+            self.async_set_updated_data(patched)
+
+        self._boost_until = datetime.now(UTC) + timedelta(seconds=POLL_BOOST_SECONDS)
+
+        async def _refresh(_now: datetime) -> None:
+            await self.async_request_refresh()
+
+        async_call_later(self.hass, 4, _refresh)
 
     async def _async_update_data(self) -> GrainfatherSnapshot:
         try:

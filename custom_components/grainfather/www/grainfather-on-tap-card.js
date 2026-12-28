@@ -47,7 +47,7 @@ class GrainfatherOnTapCard extends HTMLElement {
       merged.coming_soon_show_fermenting = merged.coming_soon_show_fermenting !== false;
       merged.coming_soon_show_conditioning = merged.coming_soon_show_conditioning !== false;
       const normalizedConfiguredUnit = String(merged.density_unit || 'default').toLowerCase();
-      merged.density_unit = ['default', 'sg', 'plato', 'brix'].includes(normalizedConfiguredUnit)
+      merged.density_unit = ['default', 'sg', 'plato', 'brix', 'none'].includes(normalizedConfiguredUnit)
         ? normalizedConfiguredUnit
         : 'default';
 
@@ -99,7 +99,7 @@ class GrainfatherOnTapCard extends HTMLElement {
           selector: {
             select: {
               mode: 'dropdown',
-              options: densityUnitOptions(),
+              options: densityUnitOptions('Plato', 'Brix', true),
             },
           },
         },
@@ -287,7 +287,9 @@ class GrainfatherOnTapCard extends HTMLElement {
         const batchName = attrs.session_name || attrs.recipe_name || this._t('batch_name_unknown');
         const style = _safeState(styleEntity) || this._t('style_unknown');
         const abv = this._formatAbv(_safeState(abvEntity));
-        const originalGravity = _formatGravityFromSg(_safeState(originalGravityEntity), densityUnit, true);
+        const originalGravity = densityUnit === 'none'
+          ? ''
+          : _formatGravityFromSg(_safeState(originalGravityEntity), densityUnit, true);
         const notes = attrs.notes != null ? String(attrs.notes).trim() : '';
 
         rows.push({ entityId, batchNumber, batchName, style, abv, originalGravity, notes });
@@ -606,7 +608,7 @@ function _normalizeDensityUnit(unit) {
 
 function _resolveDensityUnit(configuredUnit, attrs) {
   const explicit = String(configuredUnit || '').toLowerCase();
-  if (explicit === 'sg' || explicit === 'plato' || explicit === 'brix') {
+  if (explicit === 'sg' || explicit === 'plato' || explicit === 'brix' || explicit === 'none') {
     return explicit;
   }
 

@@ -41,6 +41,7 @@
         "density_unit": "Density unit",
         "density_unit_helper": "Display gravity values as Integration default, SG, Plato, or Brix.",
         "density_default": "Integration default",
+        "density_none": "Do not show",
         "entity_not_found": "Entity {entity} not found.",
         "unknown": "Unknown",
         "status_planning": "Planning",

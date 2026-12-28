@@ -26,6 +26,7 @@ from .api import (
     GrainfatherSnapshot,
     brew_session_device_identifier,
     brew_session_display_name,
+    brew_session_title,
     brew_session_unique_fragment,
     serialize_recipe_ingredients,
 )
@@ -1052,7 +1053,7 @@ class GrainfatherFermDeviceActiveChargeSensor(
         session = self._session
         if session is None:
             return None
-        return session.session_name or session.recipe_name
+        return brew_session_title(session)
 
     @property
     def device_info(self) -> DeviceInfo | None:

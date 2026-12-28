@@ -6,6 +6,7 @@ class GrainfatherOnTapCard extends HTMLElement {
     this._hass = null;
     this._config = {
       density_unit: 'default',
+      font: 'chalkboard',
       max_items: 12,
       show_on_tap: true,
       show_coming_soon: true,
@@ -31,6 +32,7 @@ class GrainfatherOnTapCard extends HTMLElement {
     try {
       const merged = Object.assign({
         density_unit: 'default',
+        font: 'chalkboard',
         max_items: 12,
         show_on_tap: true,
         show_coming_soon: true,
@@ -47,9 +49,13 @@ class GrainfatherOnTapCard extends HTMLElement {
       merged.coming_soon_show_fermenting = merged.coming_soon_show_fermenting !== false;
       merged.coming_soon_show_conditioning = merged.coming_soon_show_conditioning !== false;
       const normalizedConfiguredUnit = String(merged.density_unit || 'default').toLowerCase();
-      merged.density_unit = ['default', 'sg', 'plato', 'brix'].includes(normalizedConfiguredUnit)
+      merged.density_unit = ['default', 'sg', 'plato', 'brix', 'none'].includes(normalizedConfiguredUnit)
         ? normalizedConfiguredUnit
         : 'default';
+      const normalizedFont = String(merged.font || 'chalkboard').toLowerCase();
+      merged.font = ['chalkboard', 'kalam', 'system'].includes(normalizedFont)
+        ? normalizedFont
+        : 'chalkboard';
 
       if (merged.max_items !== undefined) {
         const n = Number(merged.max_items);
@@ -69,6 +75,7 @@ class GrainfatherOnTapCard extends HTMLElement {
   static getStubConfig() {
     return {
       density_unit: 'default',
+      font: 'chalkboard',
       max_items: 12,
       show_on_tap: true,
       show_coming_soon: true,
@@ -82,6 +89,7 @@ class GrainfatherOnTapCard extends HTMLElement {
   static getConfigForm() {
     ensureTranslations(_resolveHass());
     const fields = [
+      'font',
       'show_on_tap',
       'show_coming_soon',
       'show_notes',
@@ -99,7 +107,18 @@ class GrainfatherOnTapCard extends HTMLElement {
           selector: {
             select: {
               mode: 'dropdown',
-              options: densityUnitOptions(),
+              options: densityUnitOptions('Plato', 'Brix', true),
+            },
+          },
+        },
+        {
+          name: 'font',
+          required: false,
+          default: 'chalkboard',
+          selector: {
+            select: {
+              mode: 'dropdown',
+              options: _fontOptions(),
             },
           },
         },
@@ -287,7 +306,9 @@ class GrainfatherOnTapCard extends HTMLElement {
         const batchName = attrs.session_name || attrs.recipe_name || this._t('batch_name_unknown');
         const style = _safeState(styleEntity) || this._t('style_unknown');
         const abv = this._formatAbv(_safeState(abvEntity));
-        const originalGravity = _formatGravityFromSg(_safeState(originalGravityEntity), densityUnit, true);
+        const originalGravity = densityUnit === 'none'
+          ? ''
+          : _formatGravityFromSg(_safeState(originalGravityEntity), densityUnit, true);
         const notes = attrs.notes != null ? String(attrs.notes).trim() : '';
 
         rows.push({ entityId, batchNumber, batchName, style, abv, originalGravity, notes });
@@ -409,9 +430,13 @@ class GrainfatherOnTapCard extends HTMLElement {
         sectionsHtml = `<div class="empty">${_escapeHtml(this._t('no_sections_enabled'))}</div>`;
       }
 
+      const fontSetting = this._config && this._config.font;
+      if (fontSetting !== 'system') _ensureKalamFont();
+      const fontStack = _fontStack(fontSetting);
+
       this.shadowRoot.innerHTML = `
         <style>
-          :host { display: block; }
+          :host { display: block; --gf-font: ${fontStack}; }
           ha-card {
             overflow: hidden;
             border-radius: 14px;
@@ -452,7 +477,7 @@ class GrainfatherOnTapCard extends HTMLElement {
             line-height: 1.1;
             letter-spacing: 0.05em;
             text-transform: uppercase;
-            font-family: 'Chalkduster', 'Segoe Print', 'Bradley Hand', cursive;
+            font-family: var(--gf-font);
             color: #f2f0df;
             text-shadow: 0 1px 0 rgba(255, 255, 255, 0.11), 0 0 6px rgba(255, 255, 255, 0.2);
           }
@@ -477,14 +502,14 @@ class GrainfatherOnTapCard extends HTMLElement {
           }
           .no {
             min-width: 2.2ch;
-            font-family: 'Chalkduster', 'Segoe Print', 'Bradley Hand', cursive;
+            font-family: var(--gf-font);
             font-size: clamp(1.08rem, 2vw, 1.42rem);
             color: #f6f2e8;
             font-weight: 700;
             text-shadow: 0 0 4px rgba(255, 255, 255, 0.28);
           }
           .style {
-            font-family: 'Chalkduster', 'Segoe Print', 'Bradley Hand', cursive;
+            font-family: var(--gf-font);
             font-size: clamp(1rem, 1.8vw, 1.35rem);
             line-height: 1.2;
             letter-spacing: 0.01em;
@@ -494,7 +519,7 @@ class GrainfatherOnTapCard extends HTMLElement {
             text-shadow: 0 0 3px rgba(255, 255, 255, 0.18);
           }
           .abv {
-            font-family: 'Chalkduster', 'Segoe Print', 'Bradley Hand', cursive;
+            font-family: var(--gf-font);
             font-size: clamp(0.94rem, 1.7vw, 1.2rem);
             white-space: nowrap;
             text-shadow: 0 0 3px rgba(255, 255, 255, 0.16);
@@ -503,7 +528,7 @@ class GrainfatherOnTapCard extends HTMLElement {
           .notes {
             margin-left: calc(2.2ch + 8px + 1.4em);
             margin-top: 2px;
-            font-family: 'Chalkduster', 'Segoe Print', 'Bradley Hand', cursive;
+            font-family: var(--gf-font);
             font-size: clamp(0.74rem, 1.1vw, 0.88rem);
             line-height: 1.25;
             text-shadow: 0 0 2px rgba(255, 255, 255, 0.1);
@@ -512,7 +537,7 @@ class GrainfatherOnTapCard extends HTMLElement {
           }
           .empty {
             padding: 8px 0 4px;
-            font-family: 'Chalkduster', 'Segoe Print', 'Bradley Hand', cursive;
+            font-family: var(--gf-font);
             color: #ded8c4;
             text-shadow: 0 0 2px rgba(255, 255, 255, 0.16);
             opacity: 0.9;
@@ -528,26 +553,16 @@ class GrainfatherOnTapCard extends HTMLElement {
             .line {
               gap: 6px;
               min-height: 0;
-              grid-template-columns: auto 1fr;
-              grid-template-areas:
-                'no style'
-                '. abv';
+              grid-template-columns: auto 1fr auto;
               align-items: start;
             }
-            .no {
-              grid-area: no;
-            }
             .style {
-              grid-area: style;
               white-space: normal;
               overflow: visible;
               text-overflow: unset;
               word-break: break-word;
             }
             .abv {
-              grid-area: abv;
-              white-space: normal;
-              justify-self: start;
               margin-top: 1px;
             }
           }
@@ -563,6 +578,34 @@ class GrainfatherOnTapCard extends HTMLElement {
       this._renderError(error);
     }
   }
+}
+
+function _fontOptions() {
+  return [
+    { value: 'chalkboard', label: tEditor('card_on_tap.font_chalkboard') ?? 'Chalkboard (Chalkduster, then Kalam)' },
+    { value: 'kalam', label: tEditor('card_on_tap.font_kalam') ?? 'Kalam' },
+    { value: 'system', label: tEditor('card_on_tap.font_system') ?? 'System default' },
+  ];
+}
+
+function _fontStack(font) {
+  if (font === 'system') return "var(--primary-font-family, system-ui, sans-serif)";
+  if (font === 'kalam') return "'Kalam', cursive";
+  return "'Chalkduster', 'Kalam', cursive";
+}
+
+// @font-face rules are ignored inside a shadow root, so register Kalam once on the document.
+// The browser only downloads a face when text actually falls back to it.
+function _ensureKalamFont() {
+  if (document.getElementById('grainfather-kalam-font-face')) return;
+  const url = (file) => new URL(`./fonts/${file}`, import.meta.url).href;
+  const style = document.createElement('style');
+  style.id = 'grainfather-kalam-font-face';
+  style.textContent = `
+    @font-face { font-family: 'Kalam'; font-style: normal; font-weight: 400; font-display: swap; src: url('${url('Kalam-Regular.ttf')}') format('truetype'); }
+    @font-face { font-family: 'Kalam'; font-style: normal; font-weight: 700; font-display: swap; src: url('${url('Kalam-Bold.ttf')}') format('truetype'); }
+  `;
+  document.head.appendChild(style);
 }
 
 function _safeState(entity) {
@@ -606,7 +649,7 @@ function _normalizeDensityUnit(unit) {
 
 function _resolveDensityUnit(configuredUnit, attrs) {
   const explicit = String(configuredUnit || '').toLowerCase();
-  if (explicit === 'sg' || explicit === 'plato' || explicit === 'brix') {
+  if (explicit === 'sg' || explicit === 'plato' || explicit === 'brix' || explicit === 'none') {
     return explicit;
   }
 

@@ -570,6 +570,7 @@ blackboard. If a batch has more than one variant, the card shows only the first.
 
 - Shows only the batch number, style, ABV, and original gravity.
 - Supports `density_unit: default|sg|plato|brix`, as do both Brew Session cards.
+  The On Tap card also accepts `density_unit: none` to show only the ABV, without the gravity value.
 - On narrow screens, ABV and gravity move to a second line so beer names stay visible.
 
 ```yaml

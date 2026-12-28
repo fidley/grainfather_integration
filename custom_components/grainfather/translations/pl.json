@@ -41,6 +41,7 @@
         "density_unit": "Jednostka gęstości",
         "density_unit_helper": "Wyświetlaj gęstość jako domyślną jednostkę integracji, SG, Plato lub Brix.",
         "density_default": "Domyślna integracji",
+        "density_none": "Nie pokazuj",
         "entity_not_found": "Nie znaleziono encji {entity}.",
         "unknown": "Nieznany",
         "status_planning": "Planowanie",

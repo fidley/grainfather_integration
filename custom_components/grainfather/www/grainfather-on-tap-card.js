@@ -8,6 +8,7 @@ class GrainfatherOnTapCard extends HTMLElement {
       density_unit: 'default',
       font: 'chalkboard',
       tap_to_set_status: false,
+      show_batch_number: false,
       max_items: 12,
       show_on_tap: true,
       show_coming_soon: true,
@@ -39,6 +40,7 @@ class GrainfatherOnTapCard extends HTMLElement {
         density_unit: 'default',
         font: 'chalkboard',
         tap_to_set_status: false,
+        show_batch_number: false,
         max_items: 12,
         show_on_tap: true,
         show_coming_soon: true,
@@ -52,6 +54,7 @@ class GrainfatherOnTapCard extends HTMLElement {
       merged.show_coming_soon = merged.show_coming_soon !== false;
       merged.show_notes = merged.show_notes === true;
       merged.tap_to_set_status = merged.tap_to_set_status === true;
+      merged.show_batch_number = merged.show_batch_number === true;
       merged.coming_soon_show_brewing = merged.coming_soon_show_brewing !== false;
       merged.coming_soon_show_fermenting = merged.coming_soon_show_fermenting !== false;
       merged.coming_soon_show_conditioning = merged.coming_soon_show_conditioning !== false;
@@ -84,6 +87,7 @@ class GrainfatherOnTapCard extends HTMLElement {
       density_unit: 'default',
       font: 'chalkboard',
       tap_to_set_status: false,
+      show_batch_number: false,
       max_items: 12,
       show_on_tap: true,
       show_coming_soon: true,
@@ -99,6 +103,7 @@ class GrainfatherOnTapCard extends HTMLElement {
     const fields = [
       'font',
       'tap_to_set_status',
+      'show_batch_number',
       'show_on_tap',
       'show_coming_soon',
       'show_notes',
@@ -133,6 +138,14 @@ class GrainfatherOnTapCard extends HTMLElement {
         },
         {
           name: 'tap_to_set_status',
+          required: false,
+          default: false,
+          selector: {
+            boolean: {},
+          },
+        },
+        {
+          name: 'show_batch_number',
           required: false,
           default: false,
           selector: {
@@ -470,7 +483,9 @@ class GrainfatherOnTapCard extends HTMLElement {
         ? rows
             .map((row, index) => {
               const no = `${index + 1}.`;
-              const styleLine = `${_escapeHtml(row.batchName)} (${_escapeHtml(row.style)})`;
+              const showBatchNumber = this._config && this._config.show_batch_number === true;
+              const displayName = _nameWithBatchNumber(row.batchName, row.batchNumber, showBatchNumber);
+              const styleLine = `${_escapeHtml(displayName)} (${_escapeHtml(row.style)})`;
               const metricParts = [];
               if (row.abv && row.abv !== '-') {
                 metricParts.push(row.abv);
@@ -750,6 +765,18 @@ class GrainfatherOnTapCard extends HTMLElement {
 }
 
 const _STATUS_CHOICES = ['planning', 'brewing', 'fermenting', 'conditioning', 'serving', 'completed'];
+
+// Grainfather session names usually embed the batch ("Saison #50"). Off strips that
+// "#NN" token; on keeps it, appending the batch number if the name lacks one.
+function _nameWithBatchNumber(name, batchNumber, show) {
+  const text = String(name == null ? '' : name);
+  if (show) {
+    if (/#\d+/.test(text) || !batchNumber || batchNumber === '-') return text;
+    return `${text} #${batchNumber}`;
+  }
+  const stripped = text.replace(/\s*#\d+\b/g, '').replace(/\s{2,}/g, ' ').trim();
+  return stripped || text;
+}
 
 function _fontOptions() {
   return [

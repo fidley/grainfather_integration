@@ -738,7 +738,7 @@ def _async_register_services(hass: HomeAssistant) -> None:
                 brew_session_id,
                 status,
             )
-            coordinator.note_user_action()
+            coordinator.note_status_change(brew_session_id, status)
 
         hass.services.async_register(
             DOMAIN,

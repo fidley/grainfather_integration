@@ -166,7 +166,7 @@ class GrainfatherSessionStatusSelect(
         await self.coordinator.api.async_set_brew_session_status(
             recipe_id, int(batch_id), status
         )
-        self.coordinator.note_user_action()
+        self.coordinator.note_status_change(batch_id, status)
 
 
 class GrainfatherFermentationStepRampSelect(

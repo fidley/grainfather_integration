@@ -350,9 +350,7 @@ async def test_setup_prunes_target_records_dispatches_service_and_unloads(hass) 
         patch.object(
             coordinator.api, "async_set_brew_session_status", new_callable=AsyncMock
         ) as set_status,
-        patch.object(
-            coordinator, "async_request_refresh", new_callable=AsyncMock
-        ) as request_refresh,
+        patch("custom_components.grainfather.coordinator.async_call_later") as call_later,
     ):
         await hass.services.async_call(
             DOMAIN,
@@ -366,7 +364,12 @@ async def test_setup_prunes_target_records_dispatches_service_and_unloads(hass) 
         )
         await hass.async_block_till_done()
     set_status.assert_awaited_once_with(700, 1001, 30)
-    request_refresh.assert_awaited_once()
+    # The new status is shown immediately; the confirming re-poll is delayed.
+    call_later.assert_called_once()
+    assert any(
+        str(session.batch_id) == "1001" and session.status == 30
+        for session in coordinator.data.brew_sessions
+    )
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()

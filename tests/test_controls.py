@@ -29,6 +29,7 @@ class _Coordinator:
             async_set_fermentation_step_duration=AsyncMock(),
         )
         self.note_user_action = MagicMock()
+        self.note_status_change = MagicMock()
 
     def async_add_listener(self, callback, context=None):
         del callback, context
@@ -118,7 +119,8 @@ async def test_select_entities_dispatch_supported_options() -> None:
     coordinator.api.async_set_fermentation_step_duration.assert_awaited_once_with(
         700, 1001, 0, is_ramp_step=True
     )
-    assert coordinator.note_user_action.call_count == 2
+    coordinator.note_status_change.assert_called_once_with(1001, 30)
+    assert coordinator.note_user_action.call_count == 1
 
     with pytest.raises(HomeAssistantError, match="Unsupported ramp step option"):
         await ramp.async_select_option("invalid")

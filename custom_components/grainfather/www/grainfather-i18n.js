@@ -72,11 +72,15 @@ export function statusLabel(hass, status) {
   return text ?? normalized;
 }
 
-export function densityUnitOptions(platoLabel = 'Plato', brixLabel = 'Brix') {
-  return [
+export function densityUnitOptions(platoLabel = 'Plato', brixLabel = 'Brix', includeNone = false) {
+  const options = [
     { value: 'default', label: tEditor('card_common.density_default') ?? 'default' },
     { value: 'sg', label: 'SG' },
     { value: 'plato', label: platoLabel },
     { value: 'brix', label: brixLabel },
   ];
+  if (includeNone) {
+    options.push({ value: 'none', label: tEditor('card_common.density_none') ?? 'Do not show' });
+  }
+  return options;
 }

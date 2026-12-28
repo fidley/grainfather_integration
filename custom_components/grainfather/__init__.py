@@ -69,6 +69,7 @@ _CARD_FILES = (
     "grainfather-gf30-control-card.js",
     "grainfather-g40-card.js",
 )
+_FONT_FILES = ("Kalam-Regular.ttf", "Kalam-Bold.ttf")
 _CARD_RESOURCES_KEY = f"{__name__}_card_registered"
 
 LOGGER = logging.getLogger(__name__)
@@ -333,6 +334,14 @@ async def _async_register_card_resources(hass: HomeAssistant) -> None:
             "grainfather-i18n.js",
         )
     ]
+    paths.extend(
+        StaticPathConfig(
+            url_path=f"/grainfather/fonts/{filename}",
+            path=str(_CARD_DIRECTORY / "fonts" / filename),
+            cache_headers=True,
+        )
+        for filename in _FONT_FILES
+    )
     module_urls = await hass.async_add_executor_job(
         _card_module_urls, paths[: len(_CARD_FILES)]
     )
